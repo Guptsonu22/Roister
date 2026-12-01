@@ -19,8 +19,13 @@ import {
   MAX_BATCH_SIZE,
   MIN_BATCH_SIZE,
 } from "@/lib/constants";
+import { streamCsvFileInChunks } from "@/lib/csv/browser-stream-chunker";
 import { formatBytes, formatNumber } from "@/lib/format";
 import type { CampaignListItemDto } from "@/types/campaign";
+import type {
+  CsvImportResultDto,
+  IcpUploadResultDto,
+} from "@/services/import.service";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -61,41 +66,11 @@ async function inspectCsvHeaders(file: File): Promise<CsvPreviewInfo> {
   });
 
   const headers = (parsed.meta.fields ?? [])
-    .map((h) => h.trim())
+    .map((h) => h.replace(/^\uFEFF/, "").trim())
     .filter(Boolean);
 
   const hasEmailHeader = headers.some((h) => h.toLowerCase().includes("email"));
   return { headers, hasEmailHeader };
-}
-
-function countCsvRowsStreaming(
-  file: File,
-  onProgress: (percent: number) => void
-): Promise<number> {
-  return new Promise((resolve, reject) => {
-    let rowCount = 0;
-
-    Papa.parse(file, {
-      header: true,
-      skipEmptyLines: true,
-      chunkSize: 512 * 1024,
-      chunk: (results) => {
-        rowCount += results.data.length;
-        const cursor = results.meta.cursor ?? 0;
-        if (file.size > 0) {
-          const pct = Math.min(80, Math.round((cursor / file.size) * 70) + 10);
-          onProgress(pct);
-        }
-      },
-      complete: () => {
-        onProgress(85);
-        resolve(rowCount);
-      },
-      error: (err) => {
-        reject(new Error(err.message || "Failed to stream CSV file."));
-      },
-    });
-  });
 }
 
 async function validatePdfSignature(file: File): Promise<boolean> {
@@ -228,40 +203,97 @@ export function CreateCampaignForm() {
     }
 
     setSubmitting(true);
-    setProgressValue(10);
-    setProgressLabel("Validating CSV structure and streaming row count...");
+    setProgressValue(8);
+    setProgressLabel("Creating campaign record...");
 
     try {
-      const rowCount = await countCsvRowsStreaming(csvFile, setProgressValue);
-      if (rowCount === 0) {
-        setCsvError("The uploaded CSV contains headers but zero lead rows.");
-        setSubmitting(false);
-        setProgressValue(0);
-        return;
-      }
-
-      setProgressValue(90);
-      setProgressLabel("Creating campaign record in PostgreSQL...");
-
       const created = await apiFetch<CampaignListItemDto>("/api/campaigns", {
         method: "POST",
         body: JSON.stringify({
           name: trimmedName,
           segmentDescription: segmentDescription.trim(),
           batchSize: parsedBatch,
-          csvFileName: csvFile.name,
-          csvFileSize: csvFile.size,
-          csvRowCount: rowCount,
-          icpFileName: pdfFile.name,
-          icpFileSize: pdfFile.size,
         }),
       });
 
-      setProgressValue(100);
-      setProgressLabel("Campaign ready.");
-      toast.success(
-        `Campaign "${created.name}" created (${formatNumber(rowCount)} CSV rows detected).`
+      setProgressValue(20);
+      setProgressLabel("Uploading and extracting ICP PDF text...");
+
+      const icpForm = new FormData();
+      icpForm.append("file", pdfFile);
+      const icpRes = await apiFetch<IcpUploadResultDto>(
+        `/api/campaigns/${created.id}/upload-icp`,
+        {
+          method: "POST",
+          body: icpForm,
+        }
       );
+
+      if (icpRes.icpExtractionStatus !== "EXTRACTED") {
+        toast.warning(
+          icpRes.icpExtractionError ??
+            "ICP PDF could not be extracted cleanly; check Campaign Details."
+        );
+      }
+
+      setProgressValue(30);
+      setProgressLabel("Streaming & preprocessing CSV leads in batches...");
+
+      const importSessionId = crypto.randomUUID();
+      const uploadTracker: { result: CsvImportResultDto | null } = {
+        result: null,
+      };
+      let totalStreamedRows = 0;
+
+      await streamCsvFileInChunks(csvFile, {
+        maxRowsPerChunk: 300,
+        maxCharsPerChunk: 380_000,
+        onChunk: async (chunk) => {
+          totalStreamedRows += chunk.rowsInChunk;
+          uploadTracker.result = await apiFetch<CsvImportResultDto>(
+            `/api/campaigns/${created.id}/upload-csv`,
+            {
+              method: "POST",
+              body: JSON.stringify({
+                importSessionId,
+                chunkIndex: chunk.chunkIndex,
+                isLastChunk: chunk.isLastChunk,
+                startRowNumber: chunk.startRowNumber,
+                csvFileName: csvFile.name,
+                csvFileSize: csvFile.size,
+                csvChunk: chunk.csvChunk,
+              }),
+            }
+          );
+
+          const pct =
+            chunk.totalBytes > 0
+              ? Math.min(
+                  98,
+                  30 + Math.round((chunk.bytesRead / chunk.totalBytes) * 68)
+                )
+              : 95;
+          setProgressValue(pct);
+          setProgressLabel(
+            `Streaming & preprocessing leads (${formatNumber(totalStreamedRows)} rows)...`
+          );
+        },
+      });
+
+      setProgressValue(100);
+      setProgressLabel("Import and preprocessing complete.");
+
+      const m = uploadTracker.result?.metrics;
+      if (m) {
+        toast.success(
+          `Imported ${formatNumber(m.totalImported)} rows: ${formatNumber(
+            m.remainingAfterPreprocessing
+          )} valid leads remaining.`
+        );
+      } else {
+        toast.success(`Campaign "${created.name}" created.`);
+      }
+
       router.push(`/campaigns/${created.id}`);
     } catch (err) {
       const message =
@@ -338,7 +370,7 @@ export function CreateCampaignForm() {
                 id="segment-description"
                 value={segmentDescription}
                 onChange={(e) => setSegmentDescription(e.target.value)}
-                placeholder="e.g. B2B SaaS & developer tools companies (50-500 employees) in North America and Western Europe targeting CTOs, VPs of Engineering, and DevOps Leads."
+                placeholder="e.g. B2B SaaS & developer tools companies (50-500 employees) in North America and Europe targeting CTOs, VPs of Engineering, and DevOps Leads."
                 rows={4}
                 maxLength={2000}
                 disabled={submitting}
@@ -360,7 +392,8 @@ export function CreateCampaignForm() {
               <span>Leads CSV Upload</span>
             </CardTitle>
             <CardDescription>
-              Stream-validated without loading large files into memory.
+              Streamed in chunks directly to PostgreSQL with automatic
+              preprocessing.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
@@ -469,8 +502,7 @@ export function CreateCampaignForm() {
               <span>ICP PDF Upload</span>
             </CardTitle>
             <CardDescription>
-              Ideal Customer Profile defining target companies and decision
-              makers.
+              Extracts Ideal Customer Profile text and detects scanned PDFs.
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
@@ -509,7 +541,7 @@ export function CreateCampaignForm() {
                   Click or drag &amp; drop an ICP PDF
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  PDF documents up to 25 MB
+                  Text-based PDF documents up to 25 MB
                 </span>
               </div>
             </div>
@@ -566,8 +598,8 @@ export function CreateCampaignForm() {
       <Card>
         <CardFooter className="flex flex-col-reverse gap-3 pt-6 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-xs text-muted-foreground">
-            Row-level database ingestion and AI prompt generation follow in
-            subsequent phases.
+            CSV rows are streamed, preprocessed, and stored in PostgreSQL during
+            creation.
           </p>
           <div className="flex items-center gap-2">
             <Button variant="outline" asChild disabled={submitting}>
@@ -575,7 +607,7 @@ export function CreateCampaignForm() {
             </Button>
             <Button type="submit" disabled={submitting}>
               {submitting && <Spinner data-icon="inline-start" />}
-              {submitting ? "Creating Campaign..." : "Create Campaign"}
+              {submitting ? "Importing & Preprocessing..." : "Create Campaign"}
             </Button>
           </div>
         </CardFooter>

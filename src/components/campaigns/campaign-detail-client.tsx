@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -15,11 +15,19 @@ import {
   RefreshCwIcon,
   SparklesIcon,
   Trash2Icon,
-  UsersIcon,
+  UploadCloudIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 import { apiFetch } from "@/lib/api-client";
+import { streamCsvFileInChunks } from "@/lib/csv/browser-stream-chunker";
 import { formatBytes, formatDateTime, formatNumber } from "@/lib/format";
-import type { CampaignDetailDto } from "@/types/campaign";
+import type {
+  CampaignDetailDto,
+  IcpBasicSummaryDto,
+} from "@/types/campaign";
+import type { IcpUploadResultDto } from "@/services/import.service";
+import { CampaignErrorsList } from "@/components/campaigns/campaign-errors-list";
+import { CampaignLeadsPreview } from "@/components/campaigns/campaign-leads-preview";
 import { DeleteCampaignDialog } from "@/components/campaigns/delete-campaign-dialog";
 import { EditCampaignDialog } from "@/components/campaigns/edit-campaign-dialog";
 import { StatusBadge } from "@/components/campaigns/status-badge";
@@ -40,7 +48,9 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@/components/ui/empty";
+import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
   TableBody,
@@ -66,12 +76,27 @@ function DetailSkeleton() {
   );
 }
 
+function getIcpBadge(status: CampaignDetailDto["icpExtractionStatus"]) {
+  switch (status) {
+    case "EXTRACTED":
+      return <Badge variant="success">Extracted</Badge>;
+    case "SCANNED_OR_EMPTY":
+      return <Badge variant="warning">Scanned / Empty</Badge>;
+    case "FAILED":
+      return <Badge variant="destructive">Extraction Failed</Badge>;
+    default:
+      return <Badge variant="outline">Not Uploaded</Badge>;
+  }
+}
+
 export function CampaignDetailClient({
   campaignId,
 }: {
   campaignId: string;
 }) {
   const router = useRouter();
+  const csvReuploadRef = useRef<HTMLInputElement>(null);
+  const pdfReuploadRef = useRef<HTMLInputElement>(null);
 
   const [detail, setDetail] = useState<CampaignDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
@@ -79,6 +104,10 @@ export function CampaignDetailClient({
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+
+  const [uploadingCsv, setUploadingCsv] = useState(false);
+  const [csvUploadProgress, setCsvUploadProgress] = useState(0);
+  const [uploadingPdf, setUploadingPdf] = useState(false);
 
   const reloadDetail = useCallback(() => {
     setLoading(true);
@@ -116,6 +145,95 @@ export function CampaignDetailClient({
     };
   }, [campaignId, refreshTick]);
 
+  async function handleLateCsvUpload(file: File | undefined) {
+    if (!file || !detail) return;
+    if (!file.name.toLowerCase().endsWith(".csv") || file.size === 0) {
+      toast.error("Please select a valid non-empty .csv file.");
+      return;
+    }
+
+    setUploadingCsv(true);
+    setCsvUploadProgress(10);
+    const importSessionId = crypto.randomUUID();
+
+    try {
+      await streamCsvFileInChunks(file, {
+        maxRowsPerChunk: 300,
+        maxCharsPerChunk: 380_000,
+        onChunk: async (chunk) => {
+          await apiFetch(`/api/campaigns/${detail.id}/upload-csv`, {
+            method: "POST",
+            body: JSON.stringify({
+              importSessionId,
+              chunkIndex: chunk.chunkIndex,
+              isLastChunk: chunk.isLastChunk,
+              startRowNumber: chunk.startRowNumber,
+              csvFileName: file.name,
+              csvFileSize: file.size,
+              csvChunk: chunk.csvChunk,
+            }),
+          });
+          if (chunk.totalBytes > 0) {
+            setCsvUploadProgress(
+              Math.min(
+                98,
+                Math.round((chunk.bytesRead / chunk.totalBytes) * 90) + 10
+              )
+            );
+          }
+        },
+      });
+
+      toast.success("CSV imported and preprocessed.");
+      reloadDetail();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to import CSV file."
+      );
+    } finally {
+      setUploadingCsv(false);
+      setCsvUploadProgress(0);
+      if (csvReuploadRef.current) csvReuploadRef.current.value = "";
+    }
+  }
+
+  async function handleLatePdfUpload(file: File | undefined) {
+    if (!file || !detail) return;
+    if (!file.name.toLowerCase().endsWith(".pdf") || file.size === 0) {
+      toast.error("Please select a valid non-empty .pdf file.");
+      return;
+    }
+
+    setUploadingPdf(true);
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const res = await apiFetch<IcpUploadResultDto>(
+        `/api/campaigns/${detail.id}/upload-icp`,
+        {
+          method: "POST",
+          body: form,
+        }
+      );
+
+      if (res.icpExtractionStatus === "EXTRACTED") {
+        toast.success("ICP PDF text extracted successfully.");
+      } else {
+        toast.warning(
+          res.icpExtractionError ?? "ICP PDF extraction completed with warnings."
+        );
+      }
+      reloadDetail();
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Failed to extract ICP PDF."
+      );
+    } finally {
+      setUploadingPdf(false);
+      if (pdfReuploadRef.current) pdfReuploadRef.current.value = "";
+    }
+  }
+
   if (loading) {
     return <DetailSkeleton />;
   }
@@ -146,9 +264,10 @@ export function CampaignDetailClient({
   }
 
   const latestJob = detail.jobs[0] ?? null;
+  const icpSummary = detail.icpSummaryJson as IcpBasicSummaryDto | null;
 
-  const breakdownRows = [
-    { label: "Total imported leads", value: detail.metrics.totalImported },
+  const importReportingRows = [
+    { label: "Total imported", value: detail.metrics.totalImported },
     { label: "Blank email drops", value: detail.metrics.blankEmailDrops },
     {
       label: "Malformed email drops",
@@ -158,10 +277,15 @@ export function CampaignDetailClient({
       label: "Duplicate email drops",
       value: detail.metrics.duplicateEmailDrops,
     },
+    { label: "Parsing errors", value: detail.metrics.parseErrors },
     {
-      label: "Remaining after preprocessing",
+      label: "Remaining leads (valid)",
       value: detail.metrics.remainingAfterPreprocessing,
+      bold: true,
     },
+  ];
+
+  const qualificationRows = [
     { label: "Company fit count", value: detail.metrics.companyFitCount },
     { label: "Company no-fit count", value: detail.metrics.companyNoFitCount },
     { label: "Title fit count", value: detail.metrics.titleFitCount },
@@ -174,6 +298,7 @@ export function CampaignDetailClient({
     {
       label: "Final qualified leads",
       value: detail.metrics.finalQualifiedLeads,
+      bold: true,
     },
   ];
 
@@ -207,10 +332,7 @@ export function CampaignDetailClient({
             <PencilIcon data-icon="inline-start" />
             Edit
           </Button>
-          <Button
-            variant="destructive"
-            onClick={() => setDeleteOpen(true)}
-          >
+          <Button variant="destructive" onClick={() => setDeleteOpen(true)}>
             <Trash2Icon data-icon="inline-start" />
             Delete
           </Button>
@@ -221,14 +343,33 @@ export function CampaignDetailClient({
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card>
           <CardHeader className="pb-2">
-            <CardDescription>Imported Leads</CardDescription>
+            <CardDescription>Total Imported</CardDescription>
             <CardTitle className="text-2xl font-semibold tabular-nums">
               {formatNumber(detail.metrics.totalImported)}
             </CardTitle>
           </CardHeader>
           <CardContent>
             <p className="text-xs text-muted-foreground">
-              Detected rows in uploaded CSV
+              {formatNumber(detail.metrics.remainingAfterPreprocessing)} valid
+              after preprocessing
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Preprocessing Drops</CardDescription>
+            <CardTitle className="text-2xl font-semibold tabular-nums">
+              {formatNumber(
+                detail.metrics.blankEmailDrops +
+                  detail.metrics.malformedEmailDrops +
+                  detail.metrics.duplicateEmailDrops
+              )}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xs text-muted-foreground">
+              Blank, malformed &amp; duplicate emails
             </p>
           </CardContent>
         </Card>
@@ -242,21 +383,7 @@ export function CampaignDetailClient({
           </CardHeader>
           <CardContent>
             <p className="text-xs text-muted-foreground">
-              Company + title + post-fit verified
-            </p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription>Batch Size</CardDescription>
-            <CardTitle className="text-2xl font-semibold tabular-nums">
-              {formatNumber(detail.batchSize)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-xs text-muted-foreground">
-              Leads per processing checkpoint
+              Batch size: {formatNumber(detail.batchSize)} leads
             </p>
           </CardContent>
         </Card>
@@ -265,14 +392,18 @@ export function CampaignDetailClient({
           <CardHeader className="pb-2">
             <CardDescription>Processing Status</CardDescription>
             <CardTitle className="flex items-center gap-2 text-base">
-              <StatusBadge status={latestJob ? latestJob.status : detail.status} />
+              <StatusBadge
+                status={latestJob ? latestJob.status : detail.status}
+              />
             </CardTitle>
           </CardHeader>
           <CardContent>
             <p className="text-xs text-muted-foreground">
               {latestJob
                 ? `Stage: ${latestJob.currentStage.replaceAll("_", " ")}`
-                : "Awaiting ingestion & AI pipeline"}
+                : detail.importStatus === "COMPLETED"
+                  ? "Preprocessed & ready for AI pipeline"
+                  : "Awaiting CSV import"}
             </p>
           </CardContent>
         </Card>
@@ -283,57 +414,170 @@ export function CampaignDetailClient({
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="prompts">Prompts</TabsTrigger>
-          <TabsTrigger value="leads">Leads</TabsTrigger>
+          <TabsTrigger value="leads">
+            Leads ({formatNumber(detail.metrics.totalImported)})
+          </TabsTrigger>
           <TabsTrigger value="activity">Activity</TabsTrigger>
+          <TabsTrigger value="errors">
+            Errors ({formatNumber(detail.errorCount)})
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="overview" className="flex flex-col gap-6">
           <div className="grid gap-6 lg:grid-cols-2">
-            {/* Uploaded File Information */}
+            {/* Uploaded File & ICP Information */}
             <Card>
               <CardHeader>
-                <CardTitle>Uploaded File Information</CardTitle>
+                <CardTitle>Uploaded Files &amp; ICP Extraction</CardTitle>
                 <CardDescription>
-                  Source prospect CSV and Ideal Customer Profile PDF metadata.
+                  CSV ingestion status, detected headers, and PDF text
+                  extraction.
                 </CardDescription>
               </CardHeader>
               <CardContent className="flex flex-col gap-4">
-                <div className="flex items-start justify-between gap-3 rounded-lg border border-border p-3.5">
-                  <div className="flex items-start gap-3 min-w-0">
-                    <FileSpreadsheetIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium truncate">
-                        {detail.csvFileName || "No CSV uploaded"}
-                      </p>
-                      <p className="font-mono text-xs text-muted-foreground">
-                        Size: {formatBytes(detail.csvFileSize)} &middot;{" "}
-                        {formatNumber(detail.csvRowCount)} rows
-                      </p>
+                <input
+                  ref={csvReuploadRef}
+                  type="file"
+                  accept=".csv,text/csv"
+                  className="sr-only"
+                  onChange={(e) => void handleLateCsvUpload(e.target.files?.[0])}
+                />
+                <input
+                  ref={pdfReuploadRef}
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  className="sr-only"
+                  onChange={(e) => void handleLatePdfUpload(e.target.files?.[0])}
+                />
+
+                {/* CSV Box */}
+                <div className="flex flex-col gap-2 rounded-lg border border-border p-3.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <FileSpreadsheetIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate">
+                          {detail.csvFileName || "No CSV uploaded"}
+                        </p>
+                        <p className="font-mono text-xs text-muted-foreground">
+                          Size: {formatBytes(detail.csvFileSize)} &middot;{" "}
+                          {formatNumber(detail.metrics.totalImported)} rows
+                        </p>
+                      </div>
                     </div>
+                    <Badge
+                      variant={
+                        detail.importStatus === "COMPLETED"
+                          ? "success"
+                          : detail.importStatus === "IN_PROGRESS"
+                            ? "info"
+                            : "outline"
+                      }
+                    >
+                      {detail.importStatus.replaceAll("_", " ")}
+                    </Badge>
                   </div>
-                  <Badge variant={detail.csvFileName ? "success" : "outline"}>
-                    {detail.csvFileName ? "Attached" : "Missing"}
-                  </Badge>
+
+                  {detail.csvHeaders.length > 0 && (
+                    <div className="flex flex-wrap gap-1 pt-1">
+                      {detail.csvHeaders.slice(0, 8).map((header) => (
+                        <Badge key={header} variant="outline">
+                          {header}
+                        </Badge>
+                      ))}
+                      {detail.csvHeaders.length > 8 && (
+                        <Badge variant="secondary">
+                          +{detail.csvHeaders.length - 8} headers
+                        </Badge>
+                      )}
+                    </div>
+                  )}
+
+                  {detail.importStatus === "NOT_STARTED" && (
+                    <div className="pt-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={uploadingCsv}
+                        onClick={() => csvReuploadRef.current?.click()}
+                      >
+                        {uploadingCsv ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <UploadCloudIcon data-icon="inline-start" />
+                        )}
+                        {uploadingCsv ? "Uploading..." : "Upload Leads CSV"}
+                      </Button>
+                      {uploadingCsv && (
+                        <Progress
+                          value={csvUploadProgress}
+                          className="mt-2"
+                        />
+                      )}
+                    </div>
+                  )}
                 </div>
 
-                <div className="flex items-start justify-between gap-3 rounded-lg border border-border p-3.5">
-                  <div className="flex items-start gap-3 min-w-0">
-                    <FileTextIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-                    <div className="min-w-0">
-                      <p className="text-sm font-medium truncate">
-                        {detail.icpFileName || "No ICP PDF uploaded"}
-                      </p>
-                      <p className="font-mono text-xs text-muted-foreground">
-                        Size: {formatBytes(detail.icpFileSize)} &middot;{" "}
-                        {detail.icpExtracted
-                          ? "Text extracted"
-                          : "Extraction pending"}
-                      </p>
+                {/* ICP PDF Box */}
+                <div className="flex flex-col gap-2 rounded-lg border border-border p-3.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <FileTextIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate">
+                          {detail.icpFileName || "No ICP PDF uploaded"}
+                        </p>
+                        <p className="font-mono text-xs text-muted-foreground">
+                          Size: {formatBytes(detail.icpFileSize)}
+                          {icpSummary?.numPages
+                            ? ` • ${icpSummary.numPages} pages • ${formatNumber(icpSummary.wordCount ?? 0)} words`
+                            : ""}
+                        </p>
+                      </div>
                     </div>
+                    {getIcpBadge(detail.icpExtractionStatus)}
                   </div>
-                  <Badge variant={detail.icpFileName ? "success" : "outline"}>
-                    {detail.icpFileName ? "Attached" : "Missing"}
-                  </Badge>
+
+                  {detail.icpExtractionError && (
+                    <Alert variant="destructive" className="mt-1">
+                      <AlertCircleIcon />
+                      <AlertTitle>ICP Extraction Issue</AlertTitle>
+                      <AlertDescription>
+                        {detail.icpExtractionError}
+                      </AlertDescription>
+                    </Alert>
+                  )}
+
+                  {detail.icpRawText && (
+                    <pre className="max-h-40 overflow-y-auto rounded-md bg-muted/50 p-2.5 font-mono text-xs whitespace-pre-wrap text-muted-foreground">
+                      {detail.icpRawText.slice(0, 900)}
+                      {detail.icpRawText.length > 900 ? "..." : ""}
+                    </pre>
+                  )}
+
+                  {detail.icpExtractionStatus !== "EXTRACTED" && (
+                    <div className="pt-1">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={uploadingPdf}
+                        onClick={() => pdfReuploadRef.current?.click()}
+                      >
+                        {uploadingPdf ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <UploadCloudIcon data-icon="inline-start" />
+                        )}
+                        {uploadingPdf
+                          ? "Extracting PDF..."
+                          : detail.icpFileName
+                            ? "Replace ICP PDF"
+                            : "Upload ICP PDF"}
+                      </Button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 pt-1 text-xs text-muted-foreground">
@@ -353,37 +597,92 @@ export function CampaignDetailClient({
               </CardContent>
             </Card>
 
-            {/* Processing Breakdown */}
-            <Card>
-              <CardHeader>
-                <CardTitle>Processing Breakdown</CardTitle>
-                <CardDescription>
-                  Database-backed qualification counts for this campaign.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="rounded-lg border border-border">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Metric</TableHead>
-                        <TableHead className="text-right">Count</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {breakdownRows.map((row) => (
-                        <TableRow key={row.label}>
-                          <TableCell className="text-sm">{row.label}</TableCell>
-                          <TableCell className="text-right font-mono tabular-nums">
-                            {formatNumber(row.value)}
-                          </TableCell>
+            {/* Import & Qualification Reporting Breakdown */}
+            <div className="flex flex-col gap-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Import &amp; Preprocessing Reporting</CardTitle>
+                  <CardDescription>
+                    Real-time counts from PostgreSQL lead ingestion and
+                    deduplication.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="rounded-lg border border-border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Metric</TableHead>
+                          <TableHead className="text-right">Count</TableHead>
                         </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              </CardContent>
-            </Card>
+                      </TableHeader>
+                      <TableBody>
+                        {importReportingRows.map((row) => (
+                          <TableRow key={row.label}>
+                            <TableCell
+                              className={
+                                row.bold ? "text-sm font-semibold" : "text-sm"
+                              }
+                            >
+                              {row.label}
+                            </TableCell>
+                            <TableCell
+                              className={`text-right font-mono tabular-nums ${
+                                row.bold ? "font-semibold" : ""
+                              }`}
+                            >
+                              {formatNumber(row.value)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </CardContent>
+              </Card>
+
+              <Card>
+                <CardHeader>
+                  <CardTitle>AI &amp; Post-Fit Summary</CardTitle>
+                  <CardDescription>
+                    Populated when Company Fit, Title Fit, and Post-Fit stages
+                    run in Phases 4–5.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="rounded-lg border border-border">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Stage Metric</TableHead>
+                          <TableHead className="text-right">Count</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {qualificationRows.map((row) => (
+                          <TableRow key={row.label}>
+                            <TableCell
+                              className={
+                                row.bold ? "text-sm font-semibold" : "text-sm"
+                              }
+                            >
+                              {row.label}
+                            </TableCell>
+                            <TableCell
+                              className={`text-right font-mono tabular-nums ${
+                                row.bold ? "font-semibold" : ""
+                              }`}
+                            >
+                              {formatNumber(row.value)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+                </CardContent>
+              </Card>
+            </div>
           </div>
         </TabsContent>
 
@@ -393,7 +692,7 @@ export function CampaignDetailClient({
               <CardTitle>ICP &amp; Qualification Prompts</CardTitle>
               <CardDescription>
                 Auto-generated Company-Fit and Title-Fit prompts derived from
-                your uploaded ICP PDF.
+                your extracted ICP text.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -405,9 +704,11 @@ export function CampaignDetailClient({
                     </EmptyMedia>
                     <EmptyTitle>Prompt generation activates in Phase 4</EmptyTitle>
                     <EmptyDescription>
-                      {detail.icpFileName
-                        ? `${detail.icpFileName} is attached. PDF extraction and editable Company-Fit / Title-Fit prompt generation will run in Phases 3–4.`
-                        : "Attach an ICP PDF to generate editable Company-Fit and Title-Fit prompts."}
+                      {detail.icpExtractionStatus === "EXTRACTED"
+                        ? `Extracted ${formatNumber(
+                            icpSummary?.wordCount ?? 0
+                          )} words from ${detail.icpFileName}. Editable Company-Fit and Title-Fit prompt generation runs in Phase 4.`
+                        : "Upload a readable text-based ICP PDF to generate editable prompts."}
                     </EmptyDescription>
                   </EmptyHeader>
                 </Empty>
@@ -440,29 +741,14 @@ export function CampaignDetailClient({
         <TabsContent value="leads">
           <Card>
             <CardHeader>
-              <CardTitle>Campaign Leads</CardTitle>
+              <CardTitle>Preprocessed Campaign Leads</CardTitle>
               <CardDescription>
-                Server-side paginated prospect list, AI fit verdicts, and CSV
-                export.
+                Inspect valid leads and dropped rows with exact preprocessing
+                drop reasons.
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <Empty className="border border-dashed py-12">
-                <EmptyHeader>
-                  <EmptyMedia variant="icon">
-                    <UsersIcon />
-                  </EmptyMedia>
-                  <EmptyTitle>
-                    {detail.metrics.totalImported > 0
-                      ? `${formatNumber(detail.metrics.totalImported)} CSV rows ready for ingestion`
-                      : "No leads ingested yet"}
-                  </EmptyTitle>
-                  <EmptyDescription>
-                    Streaming CSV row ingestion, preprocessing, AI fit scoring,
-                    and qualified CSV export will activate in Phases 3–6.
-                  </EmptyDescription>
-                </EmptyHeader>
-              </Empty>
+              <CampaignLeadsPreview campaignId={detail.id} />
             </CardContent>
           </Card>
         </TabsContent>
@@ -560,6 +846,21 @@ export function CampaignDetailClient({
                   ))}
                 </div>
               )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="errors">
+          <Card>
+            <CardHeader>
+              <CardTitle>Import &amp; Processing Errors</CardTitle>
+              <CardDescription>
+                Malformed CSV rows and PDF extraction diagnostics logged without
+                halting campaign import.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <CampaignErrorsList campaignId={detail.id} />
             </CardContent>
           </Card>
         </TabsContent>

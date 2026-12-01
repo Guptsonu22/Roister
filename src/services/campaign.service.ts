@@ -128,7 +128,7 @@ export async function computeCampaignMetrics(
       where: { campaignId, qualified: true },
     }),
     prisma.processingError.count({
-      where: { campaignId },
+      where: { campaignId, stage: { in: ["IMPORT", "PREPROCESSING"] } },
     }),
   ]);
 

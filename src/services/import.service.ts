@@ -448,8 +448,9 @@ export async function extractAndSaveIcpPdfForCampaign(
         icpFileName: file.name,
         icpFileSize: file.size,
         icpRawText: extraction.rawText,
-        icpSummaryJson: (extraction.summary ??
-          Prisma.JsonNull) as Prisma.InputJsonValue,
+        icpSummaryJson: extraction.summary
+          ? ({ ...extraction.summary } as Prisma.InputJsonValue)
+          : Prisma.JsonNull,
         icpExtractionStatus: extraction.status,
         icpExtractionError: extraction.errorMessage,
         status:
