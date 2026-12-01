@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import {
   CheckCircle2Icon,
@@ -28,6 +29,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { checkSystemHealth } from "@/services/health.service";
 
 async function FoundationStatusRow() {
+  await connection();
   const health = await checkSystemHealth();
 
   return (

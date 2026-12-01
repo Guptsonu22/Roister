@@ -28,6 +28,20 @@ export async function checkSystemHealth(): Promise<HealthCheckResult> {
     };
   }
 
+  if (process.env.DATABASE_URL?.includes("ep-your-project")) {
+    return {
+      status: "degraded",
+      timestamp: new Date().toISOString(),
+      database: {
+        connected: false,
+        latencyMs: null,
+        error:
+          "DATABASE_URL in .env still uses the placeholder Neon host. Replace it with your Neon PostgreSQL connection string.",
+      },
+      runtime,
+    };
+  }
+
   const start = performance.now();
   try {
     await prisma.$queryRaw`SELECT 1`;
@@ -44,13 +58,19 @@ export async function checkSystemHealth(): Promise<HealthCheckResult> {
       runtime,
     };
   } catch (err) {
+    const rawMsg =
+      err instanceof Error ? err.message : "Database ping failed.";
+    const cleanMsg =
+      rawMsg.split("\n").find((line) => line.trim().length > 0 && !line.includes("Invalid `prisma")) ??
+      "Unable to reach PostgreSQL server.";
+
     return {
       status: "degraded",
       timestamp: new Date().toISOString(),
       database: {
         connected: false,
         latencyMs: null,
-        error: err instanceof Error ? err.message : "Database ping failed.",
+        error: cleanMsg,
       },
       runtime,
     };

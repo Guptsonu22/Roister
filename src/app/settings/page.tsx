@@ -1,3 +1,4 @@
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { AlertCircleIcon, CheckCircle2Icon, ServerIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -13,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { checkSystemHealth } from "@/services/health.service";
 
 async function SettingsDiagnostics() {
+  await connection();
   const health = await checkSystemHealth();
 
   return (
