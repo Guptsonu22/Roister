@@ -66,6 +66,20 @@ enum PostFitStatus {
   DROPPED_DOMAIN_MISMATCH
 }
 
+enum ImportStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+}
+
+enum IcpExtractionStatus {
+  NOT_STARTED
+  EXTRACTED
+  SCANNED_OR_EMPTY
+  FAILED
+}
+
 enum JobStatus {
   QUEUED
   RUNNING
@@ -89,20 +103,25 @@ enum PipelineStage {
 // -----------------------------------------------------------------------------
 
 model Campaign {
-  id                 String         @id @default(cuid())
-  name               String
-  segmentDescription String?        @db.Text
-  status             CampaignStatus @default(DRAFT)
-  csvFileName        String?
-  csvFileSize        Int?
-  csvRowCount        Int            @default(0)
-  icpFileName        String?
-  icpFileSize        Int?
-  icpRawText         String?        @db.Text
-  icpSummaryJson     Json?
-  batchSize          Int            @default(150)
-  createdAt          DateTime       @default(now())
-  updatedAt          DateTime       @updatedAt
+  id                  String              @id @default(cuid())
+  name                String
+  segmentDescription  String?             @db.Text
+  status              CampaignStatus      @default(DRAFT)
+  csvFileName         String?
+  csvFileSize         Int?
+  csvRowCount         Int                 @default(0)
+  csvHeadersJson      Json?
+  importSessionId     String?
+  importStatus        ImportStatus        @default(NOT_STARTED)
+  icpFileName         String?
+  icpFileSize         Int?
+  icpRawText          String?             @db.Text
+  icpSummaryJson      Json?
+  icpExtractionStatus IcpExtractionStatus @default(NOT_STARTED)
+  icpExtractionError  String?             @db.Text
+  batchSize           Int                 @default(150)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
 
   prompts              CampaignPrompt[]
   leads                Lead[]
@@ -157,6 +176,7 @@ model Lead {
   location            String?
   preprocessingStatus PreprocessingStatus @default(PENDING)
   finalStatus         LeadFinalStatus     @default(PENDING)
+  dropReason          String?             @db.Text
   createdAt           DateTime            @default(now())
   updatedAt           DateTime            @updatedAt
 
@@ -164,6 +184,7 @@ model Lead {
   qualificationResult QualificationResult?
   processingErrors    ProcessingError[]
 
+  @@unique([campaignId, rowNumber])
   @@index([campaignId, rowNumber])
   @@index([campaignId, emailNormalized])
   @@index([campaignId, preprocessingStatus])

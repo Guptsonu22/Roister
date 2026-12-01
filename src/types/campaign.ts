@@ -6,6 +6,34 @@ export type CampaignStatusDto =
   | "COMPLETED"
   | "FAILED";
 
+export type ImportStatusDto =
+  | "NOT_STARTED"
+  | "IN_PROGRESS"
+  | "COMPLETED"
+  | "FAILED";
+
+export type IcpExtractionStatusDto =
+  | "NOT_STARTED"
+  | "EXTRACTED"
+  | "SCANNED_OR_EMPTY"
+  | "FAILED";
+
+export type PreprocessingStatusDto =
+  | "PENDING"
+  | "VALID"
+  | "DROPPED_BLANK_EMAIL"
+  | "DROPPED_MALFORMED_EMAIL"
+  | "DROPPED_DUPLICATE_EMAIL"
+  | "PARSE_ERROR";
+
+export type LeadFinalStatusDto =
+  | "PENDING"
+  | "DROPPED_PREPROCESSING"
+  | "COMPANY_NO_FIT"
+  | "TITLE_NO_FIT"
+  | "DROPPED_POST_FIT"
+  | "QUALIFIED";
+
 export type JobStatusDto =
   | "QUEUED"
   | "RUNNING"
@@ -21,6 +49,13 @@ export type PipelineStageDto =
   | "TITLE_FIT"
   | "POST_FIT"
   | "FINALIZING";
+
+export interface IcpBasicSummaryDto {
+  numPages: number;
+  wordCount: number;
+  charCount: number;
+  previewExcerpt: string;
+}
 
 export interface CampaignMetricsDto {
   totalImported: number;
@@ -43,6 +78,8 @@ export interface CampaignListItemDto {
   name: string;
   segmentDescription: string | null;
   status: CampaignStatusDto;
+  importStatus: ImportStatusDto;
+  icpExtractionStatus: IcpExtractionStatusDto;
   csvFileName: string | null;
   csvFileSize: number | null;
   icpFileName: string | null;
@@ -111,11 +148,62 @@ export interface ProcessingJobDto {
   createdAt: string;
 }
 
+export interface ProcessingErrorDto {
+  id: string;
+  stage: string;
+  rowNumber: number | null;
+  errorCode: string;
+  message: string;
+  rawRow: unknown;
+  createdAt: string;
+}
+
+export interface PaginatedProcessingErrorsDto {
+  items: ProcessingErrorDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
+export interface LeadPreviewItemDto {
+  id: string;
+  rowNumber: number;
+  email: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  fullName: string | null;
+  jobTitle: string | null;
+  companyName: string | null;
+  companyDomain: string | null;
+  industry: string | null;
+  employeeCount: number | null;
+  employeeCountRaw: string | null;
+  location: string | null;
+  preprocessingStatus: PreprocessingStatusDto;
+  finalStatus: LeadFinalStatusDto;
+  dropReason: string | null;
+}
+
+export interface PaginatedLeadsPreviewDto {
+  items: LeadPreviewItemDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
 export interface CampaignDetailDto {
   id: string;
   name: string;
   segmentDescription: string | null;
   status: CampaignStatusDto;
+  importStatus: ImportStatusDto;
+  icpExtractionStatus: IcpExtractionStatusDto;
+  icpExtractionError: string | null;
+  icpRawText: string | null;
+  icpSummaryJson: IcpBasicSummaryDto | Record<string, unknown> | null;
+  csvHeaders: string[];
   batchSize: number;
   csvFileName: string | null;
   csvFileSize: number | null;
