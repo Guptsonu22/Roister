@@ -122,6 +122,10 @@ export class StructuredAiClient {
     return this.config.provider;
   }
 
+  get concurrency(): number {
+    return this.config.concurrency;
+  }
+
   async generateJson<T>(
     options: AiJsonRequestOptions<T>
   ): Promise<AiJsonResult<T>> {

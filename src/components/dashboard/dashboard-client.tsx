@@ -14,11 +14,19 @@ import {
   UsersIcon,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
-import { formatDate, formatDateTime, formatNumber } from "@/lib/format";
+import {
+  formatDate,
+  formatDateTime,
+  formatDurationSeconds,
+  formatNumber,
+} from "@/lib/format";
 import type { DashboardSummaryDto } from "@/types/campaign";
+import { PipelineBreakdownCard } from "@/components/campaigns/pipeline-breakdown-card";
 import { StatusBadge } from "@/components/campaigns/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
 import {
   Card,
   CardAction,
@@ -129,7 +137,7 @@ export function DashboardClient() {
     );
   }
 
-  const { stats, recentCampaigns, activity } = data;
+  const { stats, pipelineMetrics, activeJobs, recentCampaigns, activity } = data;
   const qualificationRate =
     stats.totalImportedLeads > 0
       ? ((stats.totalQualifiedLeads / stats.totalImportedLeads) * 100).toFixed(
@@ -209,6 +217,72 @@ export function DashboardClient() {
           </CardContent>
         </Card>
       </div>
+
+      {/* Active & Resumable Background Jobs */}
+      {activeJobs.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Active &amp; Resumable Background Jobs</CardTitle>
+            <CardDescription>
+              Persistent jobs currently running, paused, or ready for recovery.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 md:grid-cols-2">
+            {activeJobs.map((job) => (
+              <div
+                key={job.id}
+                className="flex flex-col gap-2.5 rounded-lg border border-border p-3.5"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <Link
+                      href={`/campaigns/${job.campaignId}`}
+                      className="block truncate text-sm font-medium hover:underline"
+                    >
+                      {job.campaignName}
+                    </Link>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      Stage: {job.currentStage.replaceAll("_", " ")} &middot;{" "}
+                      {formatNumber(job.completedBatches)} batches
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {job.isStale && <Badge variant="warning">Interrupted</Badge>}
+                    <StatusBadge status={job.isStale ? "FAILED" : job.status} />
+                  </div>
+                </div>
+
+                <Progress value={job.percentage} />
+
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
+                  <span>
+                    {job.percentage}% &middot;{" "}
+                    {formatNumber(job.processedLeads)} done &middot;{" "}
+                    {formatNumber(job.pendingLeads)} pending
+                    {job.failedLeads > 0
+                      ? ` • ${formatNumber(job.failedLeads)} failed`
+                      : ""}
+                  </span>
+                  <span>
+                    {job.estimatedSecondsRemaining !== null
+                      ? `ETA ${formatDurationSeconds(job.estimatedSecondsRemaining)}`
+                      : job.isStale
+                        ? "Needs recovery"
+                        : "—"}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Global Processing Funnel & 12-Metric Breakdown */}
+      <PipelineBreakdownCard
+        metrics={pipelineMetrics}
+        title="Global Processing Pipeline & Funnel Breakdown"
+        description="Aggregate conversion and exclusion metrics across all campaigns."
+      />
 
       {/* Recent Campaigns + Activity Overview */}
       <div className="grid gap-6 lg:grid-cols-3">

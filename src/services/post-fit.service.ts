@@ -5,6 +5,10 @@ import {
   formatQualifiedLeadCsvLine,
   QUALIFIED_CSV_HEADERS,
 } from "@/lib/csv/export";
+import {
+  bulkPersistPostFitResults,
+  type PostFitPersistRow,
+} from "@/lib/pipeline/bulk-updates";
 import { evaluateLeadPostFit } from "@/lib/pipeline/post-fit";
 import { computeCampaignMetrics } from "@/services/campaign.service";
 import type { CampaignMetricsDto } from "@/types/campaign";
@@ -15,6 +19,7 @@ export interface PostFitStepResultDto {
   qualifiedInBatch: number;
   personalEmailDropsInBatch: number;
   domainMismatchDropsInBatch: number;
+  maxProcessedRowNumber: number;
   remainingPending: number;
   campaignStatus: string;
   metrics: CampaignMetricsDto;
@@ -22,7 +27,7 @@ export interface PostFitStepResultDto {
 
 export async function runPostFitStep(
   campaignId: string,
-  options: { limit?: number } = {}
+  options: { limit?: number; minRowNumber?: number } = {}
 ): Promise<PostFitStepResultDto> {
   const campaign = await prisma.campaign.findUnique({
     where: { id: campaignId },
@@ -52,92 +57,104 @@ export async function runPostFitStep(
 
   const batchLimit = Math.min(250, Math.max(1, options.limit ?? campaign.batchSize));
 
-  const leadsToValidate = await prisma.lead.findMany({
-    where: {
-      campaignId,
-      preprocessingStatus: "VALID",
-      qualificationResult: {
-        is: {
-          companyFit: "FIT",
-          titleFit: "FIT",
-          postFitStatus: "PENDING",
+  const queryPostFitBatch = (minRow: number) =>
+    prisma.lead.findMany({
+      where: {
+        campaignId,
+        preprocessingStatus: "VALID",
+        ...(minRow > 0 ? { rowNumber: { gt: minRow } } : {}),
+        qualificationResult: {
+          is: {
+            companyFit: "FIT",
+            titleFit: "FIT",
+            postFitStatus: "PENDING",
+          },
         },
       },
-    },
-    orderBy: { rowNumber: "asc" },
-    take: batchLimit,
-    select: {
-      id: true,
-      email: true,
-      emailNormalized: true,
-      firstName: true,
-      lastName: true,
-      fullName: true,
-      companyName: true,
-      companyDomain: true,
-      companyWebsite: true,
-      qualificationResult: {
-        select: {
-          companyFit: true,
-          titleFit: true,
+      orderBy: { rowNumber: "asc" },
+      take: batchLimit,
+      select: {
+        id: true,
+        rowNumber: true,
+        email: true,
+        emailNormalized: true,
+        firstName: true,
+        lastName: true,
+        fullName: true,
+        companyName: true,
+        companyDomain: true,
+        companyWebsite: true,
+        qualificationResult: {
+          select: {
+            companyFit: true,
+            titleFit: true,
+          },
         },
       },
-    },
-  });
+    });
+
+  let leadsToValidate = await queryPostFitBatch(options.minRowNumber ?? 0);
+  if (leadsToValidate.length === 0 && (options.minRowNumber ?? 0) > 0) {
+    leadsToValidate = await queryPostFitBatch(0);
+  }
 
   let qualifiedInBatch = 0;
   let personalEmailDropsInBatch = 0;
   let domainMismatchDropsInBatch = 0;
+  let maxProcessedRowNumber = options.minRowNumber ?? 0;
   const now = new Date();
 
   if (leadsToValidate.length > 0) {
-    await prisma.$transaction(async (tx) => {
-      for (const lead of leadsToValidate) {
-        const companyFit = lead.qualificationResult?.companyFit ?? "PENDING";
-        const titleFit = lead.qualificationResult?.titleFit ?? "PENDING";
-        const outcome = evaluateLeadPostFit({
-          email: lead.email,
-          emailNormalized: lead.emailNormalized,
-          firstName: lead.firstName,
-          lastName: lead.lastName,
-          fullName: lead.fullName,
-          companyName: lead.companyName,
-          companyDomain: lead.companyDomain,
-          companyWebsite: lead.companyWebsite,
-          companyFit,
-          titleFit,
-        });
+    const persistRows: PostFitPersistRow[] = [];
 
-        if (outcome.qualified) qualifiedInBatch++;
-        else if (outcome.postFitStatus === "DROPPED_PERSONAL_EMAIL")
-          personalEmailDropsInBatch++;
-        else if (outcome.postFitStatus === "DROPPED_DOMAIN_MISMATCH")
-          domainMismatchDropsInBatch++;
-
-        await tx.qualificationResult.update({
-          where: { leadId: lead.id },
-          data: {
-            postFitStatus: outcome.postFitStatus,
-            postFitReason: outcome.postFitReason,
-            emailDomain: outcome.emailDomain,
-            normalizedCompanyDomain: outcome.normalizedCompanyDomain,
-            qualified: outcome.qualified,
-            qualifiedAt: outcome.qualified ? now : null,
-          },
-        });
-
-        await tx.lead.update({
-          where: { id: lead.id },
-          data: {
-            cleanedFirstName: outcome.cleanedFirstName,
-            cleanedLastName: outcome.cleanedLastName,
-            cleanedCompanyName: outcome.cleanedCompanyName,
-            finalStatus: outcome.finalStatus,
-            dropReason: outcome.qualified ? null : outcome.postFitReason,
-          },
-        });
+    for (const lead of leadsToValidate) {
+      if (lead.rowNumber > maxProcessedRowNumber) {
+        maxProcessedRowNumber = lead.rowNumber;
       }
-    });
+
+      const companyFit = lead.qualificationResult?.companyFit ?? "PENDING";
+      const titleFit = lead.qualificationResult?.titleFit ?? "PENDING";
+      const outcome = evaluateLeadPostFit({
+        email: lead.email,
+        emailNormalized: lead.emailNormalized,
+        firstName: lead.firstName,
+        lastName: lead.lastName,
+        fullName: lead.fullName,
+        companyName: lead.companyName,
+        companyDomain: lead.companyDomain,
+        companyWebsite: lead.companyWebsite,
+        companyFit,
+        titleFit,
+      });
+
+      if (outcome.qualified) qualifiedInBatch++;
+      else if (outcome.postFitStatus === "DROPPED_PERSONAL_EMAIL")
+        personalEmailDropsInBatch++;
+      else if (outcome.postFitStatus === "DROPPED_DOMAIN_MISMATCH")
+        domainMismatchDropsInBatch++;
+
+      persistRows.push({
+        leadId: lead.id,
+        postFitStatus: outcome.postFitStatus,
+        postFitReason: outcome.postFitReason,
+        emailDomain: outcome.emailDomain,
+        normalizedCompanyDomain: outcome.normalizedCompanyDomain,
+        qualified: outcome.qualified,
+        qualifiedAt: outcome.qualified ? now : null,
+        cleanedFirstName: outcome.cleanedFirstName,
+        cleanedLastName: outcome.cleanedLastName,
+        cleanedCompanyName: outcome.cleanedCompanyName,
+        finalStatus: outcome.finalStatus,
+        dropReason: outcome.qualified ? null : outcome.postFitReason,
+      });
+    }
+
+    await prisma.$transaction(
+      async (tx) => {
+        await bulkPersistPostFitResults(tx, persistRows, now);
+      },
+      { timeout: 30_000 }
+    );
   }
 
   const metrics = await computeCampaignMetrics(campaignId, campaign.csvRowCount);
@@ -164,6 +181,7 @@ export async function runPostFitStep(
     qualifiedInBatch,
     personalEmailDropsInBatch,
     domainMismatchDropsInBatch,
+    maxProcessedRowNumber,
     remainingPending: metrics.postFitPendingCount,
     campaignStatus: nextStatus,
     metrics,

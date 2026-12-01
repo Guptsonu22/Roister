@@ -40,3 +40,21 @@ export function formatDateTime(iso: string | Date): string {
     minute: "2-digit",
   }).format(date);
 }
+
+export function formatDurationSeconds(
+  seconds: number | null | undefined
+): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) {
+    return "—";
+  }
+  const s = Math.max(0, Math.round(seconds));
+  if (s < 60) return `~${s}s`;
+  const mins = Math.floor(s / 60);
+  const remSec = s % 60;
+  if (mins < 60) {
+    return remSec > 0 ? `~${mins}m ${remSec}s` : `~${mins}m`;
+  }
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `~${hrs}h ${remMins}m` : `~${hrs}h`;
+}

@@ -147,6 +147,8 @@ export interface DashboardSummaryDto {
     totalQualifiedLeads: number;
     processingCampaigns: number;
   };
+  pipelineMetrics: CampaignMetricsDto;
+  activeJobs: Array<ProcessingJobDto & { campaignName: string }>;
   recentCampaigns: CampaignListItemDto[];
   activity: ActivityEventDto[];
 }
@@ -163,14 +165,25 @@ export interface CampaignPromptDto {
 
 export interface ProcessingJobDto {
   id: string;
+  campaignId: string;
   status: JobStatusDto;
   currentStage: PipelineStageDto;
   batchSize: number;
   totalLeads: number;
   processedLeads: number;
+  failedLeads: number;
+  pendingLeads: number;
+  percentage: number;
   completedBatches: number;
+  stageCompletedBatches: number;
+  stageProcessedLeads: number;
+  stageStartedAt: string | null;
   lastLeadRow: number;
   pauseRequested: boolean;
+  cancelRequested: boolean;
+  retryErrors: boolean;
+  isStale: boolean;
+  estimatedSecondsRemaining: number | null;
   heartbeatAt: string | null;
   startedAt: string | null;
   completedAt: string | null;

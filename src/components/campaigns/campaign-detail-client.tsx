@@ -32,6 +32,7 @@ import { CampaignErrorsList } from "@/components/campaigns/campaign-errors-list"
 import { CampaignLeadsPreview } from "@/components/campaigns/campaign-leads-preview";
 import { DeleteCampaignDialog } from "@/components/campaigns/delete-campaign-dialog";
 import { EditCampaignDialog } from "@/components/campaigns/edit-campaign-dialog";
+import { PipelineBreakdownCard } from "@/components/campaigns/pipeline-breakdown-card";
 import { PromptEditorPanel } from "@/components/campaigns/prompt-editor-panel";
 import { StatusBadge } from "@/components/campaigns/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -302,25 +303,6 @@ export function CampaignDetailClient({
     },
   ];
 
-  const qualificationRows = [
-    { label: "Company fit count", value: detail.metrics.companyFitCount },
-    { label: "Company no-fit count", value: detail.metrics.companyNoFitCount },
-    { label: "Company fit errors", value: detail.metrics.companyErrorCount },
-    { label: "Title fit count", value: detail.metrics.titleFitCount },
-    { label: "Title no-fit count", value: detail.metrics.titleNoFitCount },
-    { label: "Title fit errors", value: detail.metrics.titleErrorCount },
-    { label: "Personal email drops", value: detail.metrics.personalEmailDrops },
-    {
-      label: "Domain mismatch drops",
-      value: detail.metrics.domainMismatchDrops,
-    },
-    {
-      label: "Final qualified leads",
-      value: detail.metrics.finalQualifiedLeads,
-      bold: true,
-    },
-  ];
-
   return (
     <div className="flex flex-col gap-6">
       {/* Header */}
@@ -464,10 +446,17 @@ export function CampaignDetailClient({
           <AiQualificationPanel
             campaignId={detail.id}
             hasPrompts={detail.prompts.length >= 2}
+            hasIcpContext={Boolean(
+              detail.icpRawText?.trim() || detail.segmentDescription?.trim()
+            )}
+            batchSize={detail.batchSize}
             metrics={detail.metrics}
+            latestJob={latestJob}
             onOpenPrompts={() => setActiveTab("prompts")}
             onProgress={() => void refreshSilently()}
           />
+
+          <PipelineBreakdownCard metrics={detail.metrics} />
 
           <div className="grid gap-6 lg:grid-cols-2">
             {/* Uploaded File & ICP Information */}
@@ -685,48 +674,6 @@ export function CampaignDetailClient({
                   </div>
                 </CardContent>
               </Card>
-
-              <Card>
-                <CardHeader>
-                  <CardTitle>AI &amp; Post-Fit Summary</CardTitle>
-                  <CardDescription>
-                    Populated when Company Fit, Title Fit, and Post-Fit stages
-                    run in Phases 4–5.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="rounded-lg border border-border">
-                    <Table>
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>Stage Metric</TableHead>
-                          <TableHead className="text-right">Count</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {qualificationRows.map((row) => (
-                          <TableRow key={row.label}>
-                            <TableCell
-                              className={
-                                row.bold ? "text-sm font-semibold" : "text-sm"
-                              }
-                            >
-                              {row.label}
-                            </TableCell>
-                            <TableCell
-                              className={`text-right font-mono tabular-nums ${
-                                row.bold ? "font-semibold" : ""
-                              }`}
-                            >
-                              {formatNumber(row.value)}
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                </CardContent>
-              </Card>
             </div>
           </div>
         </TabsContent>
@@ -779,7 +726,10 @@ export function CampaignDetailClient({
                         <TableHead>Job ID</TableHead>
                         <TableHead>Stage</TableHead>
                         <TableHead>Status</TableHead>
-                        <TableHead className="text-right">Progress</TableHead>
+                        <TableHead className="text-right">Batches</TableHead>
+                        <TableHead className="text-right">Completed</TableHead>
+                        <TableHead className="text-right">Failed</TableHead>
+                        <TableHead className="text-right">%</TableHead>
                         <TableHead>Created</TableHead>
                       </TableRow>
                     </TableHeader>
@@ -793,11 +743,22 @@ export function CampaignDetailClient({
                             {job.currentStage.replaceAll("_", " ")}
                           </TableCell>
                           <TableCell>
-                            <StatusBadge status={job.status} />
+                            <StatusBadge
+                              status={job.isStale ? "FAILED" : job.status}
+                            />
+                          </TableCell>
+                          <TableCell className="text-right font-mono text-xs tabular-nums">
+                            {formatNumber(job.completedBatches)} ({job.batchSize}/b)
                           </TableCell>
                           <TableCell className="text-right font-mono tabular-nums">
                             {formatNumber(job.processedLeads)} /{" "}
                             {formatNumber(job.totalLeads)}
+                          </TableCell>
+                          <TableCell className="text-right font-mono tabular-nums">
+                            {formatNumber(job.failedLeads)}
+                          </TableCell>
+                          <TableCell className="text-right font-mono tabular-nums">
+                            {job.percentage}%
                           </TableCell>
                           <TableCell className="text-muted-foreground">
                             {formatDateTime(job.createdAt)}

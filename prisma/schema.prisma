@@ -187,9 +187,12 @@ model Lead {
 
   @@unique([campaignId, rowNumber])
   @@index([campaignId, rowNumber])
+  @@index([campaignId, preprocessingStatus, rowNumber])
   @@index([campaignId, emailNormalized])
   @@index([campaignId, preprocessingStatus])
   @@index([campaignId, finalStatus])
+  @@index([campaignId, employeeCount])
+  @@index([campaignId, industry])
   @@map("leads")
 }
 
@@ -223,28 +226,37 @@ model QualificationResult {
   @@index([campaignId, companyFit])
   @@index([campaignId, titleFit])
   @@index([campaignId, postFitStatus])
+  @@index([campaignId, companyFit, titleFit, postFitStatus])
   @@index([campaignId, qualified])
   @@index([campaignId, companyKey])
   @@map("qualification_results")
 }
 
 model ProcessingJob {
-  id               String        @id @default(cuid())
-  campaignId       String
-  status           JobStatus     @default(QUEUED)
-  currentStage     PipelineStage @default(PREPROCESSING)
-  batchSize        Int           @default(150)
-  totalLeads       Int           @default(0)
-  processedLeads   Int           @default(0)
-  completedBatches Int           @default(0)
-  lastLeadRow      Int           @default(0)
-  pauseRequested   Boolean       @default(false)
-  heartbeatAt      DateTime?
-  startedAt        DateTime?
-  completedAt      DateTime?
-  errorMessage     String?       @db.Text
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
+  id                    String        @id @default(cuid())
+  campaignId            String
+  status                JobStatus     @default(QUEUED)
+  currentStage          PipelineStage @default(PREPROCESSING)
+  batchSize             Int           @default(150)
+  totalLeads            Int           @default(0)
+  processedLeads        Int           @default(0)
+  failedLeads           Int           @default(0)
+  completedBatches      Int           @default(0)
+  stageCompletedBatches Int           @default(0)
+  stageProcessedLeads   Int           @default(0)
+  stageStartedAt        DateTime?
+  lastLeadRow           Int           @default(0)
+  pauseRequested        Boolean       @default(false)
+  cancelRequested       Boolean       @default(false)
+  retryErrors           Boolean       @default(false)
+  activeBatchLock       String?
+  lockedAt              DateTime?
+  heartbeatAt           DateTime?
+  startedAt             DateTime?
+  completedAt           DateTime?
+  errorMessage          String?       @db.Text
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
 
   campaign         Campaign          @relation(fields: [campaignId], references: [id], onDelete: Cascade)
   processingErrors ProcessingError[]

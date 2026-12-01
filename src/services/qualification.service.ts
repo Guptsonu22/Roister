@@ -16,6 +16,12 @@ import {
   batchFitResponseSchema,
   generatedPromptsResponseSchema,
 } from "@/lib/ai/schemas";
+import {
+  bulkPersistCompanyFitResults,
+  bulkPersistTitleFitResults,
+  type CompanyFitPersistRow,
+  type TitleFitPersistRow,
+} from "@/lib/pipeline/bulk-updates";
 import { prisma } from "@/lib/db";
 import { BadRequestError, NotFoundError } from "@/lib/errors";
 import { computeCampaignMetrics } from "@/services/campaign.service";
@@ -34,6 +40,14 @@ export interface PromptsOverviewDto {
   prompts: CampaignPromptDto[];
 }
 
+export interface QualificationStepOptions {
+  limit?: number;
+  retryErrors?: boolean;
+  jobId?: string;
+  minRowNumber?: number;
+  shouldAbort?: () => Promise<boolean>;
+}
+
 export interface QualificationStepResultDto {
   campaignId: string;
   stage: "COMPANY_FIT" | "TITLE_FIT";
@@ -43,10 +57,39 @@ export interface QualificationStepResultDto {
   fitCountInBatch: number;
   noFitCountInBatch: number;
   errorCountInBatch: number;
+  maxProcessedRowNumber: number;
+  aborted: boolean;
   remainingPending: number;
   model: string | null;
   promptVersion: number;
   metrics: CampaignMetricsDto;
+}
+
+async function runAbortablePool<T>(
+  items: T[],
+  concurrency: number,
+  shouldAbort: (() => Promise<boolean>) | undefined,
+  handler: (item: T) => Promise<void>
+): Promise<boolean> {
+  if (items.length === 0) return false;
+  let nextIndex = 0;
+  let aborted = false;
+  const workerCount = Math.min(items.length, Math.max(1, concurrency));
+
+  async function worker() {
+    while (!aborted) {
+      if (shouldAbort && (await shouldAbort())) {
+        aborted = true;
+        return;
+      }
+      const idx = nextIndex++;
+      if (idx >= items.length) return;
+      await handler(items[idx]!);
+    }
+  }
+
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return aborted;
 }
 
 function toPromptDto(prompt: {
@@ -321,7 +364,7 @@ export async function resetCampaignPrompt(
 
 export async function runCompanyFitStep(
   campaignId: string,
-  options: { limit?: number; retryErrors?: boolean } = {},
+  options: QualificationStepOptions = {},
   aiClientOverride?: StructuredAiClient
 ): Promise<QualificationStepResultDto> {
   const campaign = await prisma.campaign.findUnique({
@@ -365,36 +408,44 @@ export async function runCompanyFitStep(
   const targetFitStatuses = options.retryErrors
     ? (["PENDING", "ERROR"] as const)
     : (["PENDING"] as const);
+  const startMinRow = options.minRowNumber ?? 0;
 
-  const leadsToProcess = await prisma.lead.findMany({
-    where: {
-      campaignId,
-      preprocessingStatus: "VALID",
-      OR: [
-        { qualificationResult: { is: null } },
-        {
-          qualificationResult: {
-            is: { companyFit: { in: [...targetFitStatuses] } },
+  const queryBatch = (minRow: number) =>
+    prisma.lead.findMany({
+      where: {
+        campaignId,
+        preprocessingStatus: "VALID",
+        ...(minRow > 0 ? { rowNumber: { gt: minRow } } : {}),
+        OR: [
+          { qualificationResult: { is: null } },
+          {
+            qualificationResult: {
+              is: { companyFit: { in: [...targetFitStatuses] } },
+            },
           },
-        },
-      ],
-    },
-    orderBy: { rowNumber: "asc" },
-    take: batchLimit,
-    select: {
-      id: true,
-      rowNumber: true,
-      companyName: true,
-      companyDomain: true,
-      companyWebsite: true,
-      industry: true,
-      employeeCount: true,
-      employeeCountRaw: true,
-      location: true,
-      companyDescription: true,
-      rawJson: true,
-    },
-  });
+        ],
+      },
+      orderBy: { rowNumber: "asc" },
+      take: batchLimit,
+      select: {
+        id: true,
+        rowNumber: true,
+        companyName: true,
+        companyDomain: true,
+        companyWebsite: true,
+        industry: true,
+        employeeCount: true,
+        employeeCountRaw: true,
+        location: true,
+        companyDescription: true,
+        rawJson: true,
+      },
+    });
+
+  let leadsToProcess = await queryBatch(startMinRow);
+  if (leadsToProcess.length === 0 && !options.retryErrors && startMinRow > 0) {
+    leadsToProcess = await queryBatch(0);
+  }
 
   if (leadsToProcess.length === 0) {
     const metrics = await computeCampaignMetrics(campaignId, campaign.csvRowCount);
@@ -407,6 +458,8 @@ export async function runCompanyFitStep(
       fitCountInBatch: 0,
       noFitCountInBatch: 0,
       errorCountInBatch: 0,
+      maxProcessedRowNumber: options.minRowNumber ?? 0,
+      aborted: false,
       remainingPending: metrics.companyPendingCount,
       model: null,
       promptVersion: companyPrompt.version,
@@ -514,6 +567,7 @@ export async function runCompanyFitStep(
 
   let apiCallsMade = 0;
   let modelUsed: string | null = null;
+  let aborted = false;
 
   if (uncachedKeys.length > 0) {
     const aiClient = aiClientOverride ?? createAiClientFromEnv();
@@ -523,8 +577,11 @@ export async function runCompanyFitStep(
       COMPANY_LLM_CHUNK_SIZE
     );
 
-    await Promise.all(
-      subBatches.map(async (companyBatch) => {
+    aborted = await runAbortablePool(
+      subBatches,
+      aiClient.concurrency,
+      options.shouldAbort,
+      async (companyBatch) => {
         const messages = buildCompanyFitBatchMessages({
           companyFitPrompt: companyPrompt.promptText,
           segmentDescription: campaign.segmentDescription,
@@ -579,7 +636,7 @@ export async function runCompanyFitStep(
             });
           }
         }
-      })
+      }
     );
   }
 
@@ -587,110 +644,94 @@ export async function runCompanyFitStep(
   let fitCountInBatch = 0;
   let noFitCountInBatch = 0;
   let errorCountInBatch = 0;
+  let maxProcessedRowNumber = options.minRowNumber ?? 0;
 
+  const persistRows: CompanyFitPersistRow[] = [];
   const errorLogRows: Prisma.ProcessingErrorCreateManyInput[] = [];
 
-  await prisma.$transaction(async (tx) => {
-    for (const lead of leadsToProcess) {
-      const companyKey = leadCompanyKeys.get(lead.id)!;
-      const verdict = verdictByKey.get(companyKey);
+  for (const lead of leadsToProcess) {
+    const companyKey = leadCompanyKeys.get(lead.id)!;
+    const verdict = verdictByKey.get(companyKey);
 
-      if (!verdict || verdict.status === "ERROR") {
-        errorCountInBatch++;
-        const reason =
-          verdict?.reason ?? "Company-fit evaluation failed unexpectedly.";
-        const errorCode =
-          verdict && verdict.status === "ERROR"
-            ? verdict.errorCode
-            : "AI_COMPANY_FIT_ERROR";
-
-        await tx.qualificationResult.update({
-          where: { leadId: lead.id },
-          data: {
-            companyKey,
-            companyFit: "ERROR",
-            companyFitReason: reason,
-            companyFitModel: verdict?.model ?? modelUsed,
-            companyFitPromptVersion: companyPrompt.version,
-            companyFitAt: now,
-          },
-        });
-
-        await tx.lead.update({
-          where: { id: lead.id },
-          data: {
-            finalStatus: "ERROR",
-          },
-        });
-
-        errorLogRows.push({
-          campaignId,
-          leadId: lead.id,
-          rowNumber: lead.rowNumber,
-          stage: "COMPANY_FIT",
-          errorCode,
-          message: reason,
-        });
-      } else if (verdict.status === "NO_FIT") {
-        noFitCountInBatch++;
-        await tx.qualificationResult.update({
-          where: { leadId: lead.id },
-          data: {
-            companyKey,
-            companyFit: "NO_FIT",
-            companyFitReason: verdict.reason,
-            companyFitModel: verdict.model,
-            companyFitPromptVersion: companyPrompt.version,
-            companyFitAt: now,
-            titleFit: "SKIPPED",
-          },
-        });
-
-        await tx.lead.update({
-          where: { id: lead.id },
-          data: {
-            finalStatus: "COMPANY_NO_FIT",
-          },
-        });
-      } else {
-        fitCountInBatch++;
-        await tx.qualificationResult.update({
-          where: { leadId: lead.id },
-          data: {
-            companyKey,
-            companyFit: "FIT",
-            companyFitReason: verdict.reason,
-            companyFitModel: verdict.model,
-            companyFitPromptVersion: companyPrompt.version,
-            companyFitAt: now,
-          },
-        });
-
-        await tx.lead.update({
-          where: { id: lead.id },
-          data: {
-            finalStatus: "PENDING",
-          },
-        });
-      }
+    // If paused/cancelled mid-batch before starting this company's chunk, leave untouched for clean resume
+    if (!verdict) {
+      continue;
     }
 
-    if (errorLogRows.length > 0) {
-      await tx.processingError.createMany({ data: errorLogRows });
+    if (lead.rowNumber > maxProcessedRowNumber) {
+      maxProcessedRowNumber = lead.rowNumber;
     }
-  });
+
+    if (verdict.status === "ERROR") {
+      errorCountInBatch++;
+      persistRows.push({
+        leadId: lead.id,
+        companyKey,
+        companyFit: "ERROR",
+        reason: verdict.reason,
+        model: verdict.model ?? modelUsed,
+        promptVersion: companyPrompt.version,
+        finalStatus: "ERROR",
+      });
+      errorLogRows.push({
+        campaignId,
+        jobId: options.jobId ?? null,
+        leadId: lead.id,
+        rowNumber: lead.rowNumber,
+        stage: "COMPANY_FIT",
+        errorCode: verdict.errorCode,
+        message: verdict.reason,
+      });
+    } else if (verdict.status === "NO_FIT") {
+      noFitCountInBatch++;
+      persistRows.push({
+        leadId: lead.id,
+        companyKey,
+        companyFit: "NO_FIT",
+        reason: verdict.reason,
+        model: verdict.model,
+        promptVersion: companyPrompt.version,
+        finalStatus: "COMPANY_NO_FIT",
+      });
+    } else {
+      fitCountInBatch++;
+      persistRows.push({
+        leadId: lead.id,
+        companyKey,
+        companyFit: "FIT",
+        reason: verdict.reason,
+        model: verdict.model,
+        promptVersion: companyPrompt.version,
+        finalStatus: "PENDING",
+      });
+    }
+  }
+
+  if (persistRows.length > 0 || errorLogRows.length > 0) {
+    await prisma.$transaction(
+      async (tx) => {
+        await bulkPersistCompanyFitResults(tx, persistRows, now);
+        if (errorLogRows.length > 0) {
+          await tx.processingError.createMany({ data: errorLogRows });
+        }
+      },
+      { timeout: 30_000 }
+    );
+  }
 
   const metrics = await computeCampaignMetrics(campaignId, campaign.csvRowCount);
 
   return {
     campaignId,
     stage: "COMPANY_FIT",
-    processedInBatch: leadsToProcess.length,
+    processedInBatch: persistRows.length,
     cachedHits,
     apiCallsMade,
     fitCountInBatch,
     noFitCountInBatch,
     errorCountInBatch,
+    maxProcessedRowNumber,
+    aborted,
     remainingPending: metrics.companyPendingCount,
     model: modelUsed,
     promptVersion: companyPrompt.version,
@@ -700,7 +741,7 @@ export async function runCompanyFitStep(
 
 export async function runTitleFitStep(
   campaignId: string,
-  options: { limit?: number; retryErrors?: boolean } = {},
+  options: QualificationStepOptions = {},
   aiClientOverride?: StructuredAiClient
 ): Promise<QualificationStepResultDto> {
   const campaign = await prisma.campaign.findUnique({
@@ -740,30 +781,38 @@ export async function runTitleFitStep(
   const targetTitleStatuses = options.retryErrors
     ? (["PENDING", "ERROR"] as const)
     : (["PENDING"] as const);
+  const startMinRow = options.minRowNumber ?? 0;
 
   // Strictly process ONLY leads whose companyFit === "FIT"
-  const leadsToProcess = await prisma.lead.findMany({
-    where: {
-      campaignId,
-      preprocessingStatus: "VALID",
-      qualificationResult: {
-        is: {
-          companyFit: "FIT",
-          titleFit: { in: [...targetTitleStatuses] },
+  const queryTitleBatch = (minRow: number) =>
+    prisma.lead.findMany({
+      where: {
+        campaignId,
+        preprocessingStatus: "VALID",
+        ...(minRow > 0 ? { rowNumber: { gt: minRow } } : {}),
+        qualificationResult: {
+          is: {
+            companyFit: "FIT",
+            titleFit: { in: [...targetTitleStatuses] },
+          },
         },
       },
-    },
-    orderBy: { rowNumber: "asc" },
-    take: batchLimit,
-    select: {
-      id: true,
-      rowNumber: true,
-      jobTitle: true,
-      companyName: true,
-      industry: true,
-      rawJson: true,
-    },
-  });
+      orderBy: { rowNumber: "asc" },
+      take: batchLimit,
+      select: {
+        id: true,
+        rowNumber: true,
+        jobTitle: true,
+        companyName: true,
+        industry: true,
+        rawJson: true,
+      },
+    });
+
+  let leadsToProcess = await queryTitleBatch(startMinRow);
+  if (leadsToProcess.length === 0 && !options.retryErrors && startMinRow > 0) {
+    leadsToProcess = await queryTitleBatch(0);
+  }
 
   if (leadsToProcess.length === 0) {
     const metrics = await computeCampaignMetrics(campaignId, campaign.csvRowCount);
@@ -776,6 +825,8 @@ export async function runTitleFitStep(
       fitCountInBatch: 0,
       noFitCountInBatch: 0,
       errorCountInBatch: 0,
+      maxProcessedRowNumber: options.minRowNumber ?? 0,
+      aborted: false,
       remainingPending: metrics.titlePendingCount,
       model: null,
       promptVersion: titlePrompt.version,
@@ -792,7 +843,7 @@ export async function runTitleFitStep(
         model: string;
       };
 
-  // Load previously evaluated titles for this campaign & prompt version to avoid redundant LLM calls
+  // Load distinct previously evaluated titles for this campaign & prompt version
   const previousTitleRows = await prisma.lead.findMany({
     where: {
       campaignId,
@@ -804,6 +855,7 @@ export async function runTitleFitStep(
         },
       },
     },
+    distinct: ["jobTitle"],
     select: {
       jobTitle: true,
       qualificationResult: {
@@ -867,6 +919,7 @@ export async function runTitleFitStep(
 
   let apiCallsMade = 0;
   let modelUsed: string | null = null;
+  let aborted = false;
 
   if (uniqueUncachedItems.size > 0) {
     const aiClient = aiClientOverride ?? createAiClientFromEnv();
@@ -876,8 +929,11 @@ export async function runTitleFitStep(
       TITLE_LLM_CHUNK_SIZE
     );
 
-    await Promise.all(
-      subBatches.map(async (titleBatch) => {
+    aborted = await runAbortablePool(
+      subBatches,
+      aiClient.concurrency,
+      options.shouldAbort,
+      async (titleBatch) => {
         const messages = buildTitleFitBatchMessages({
           titleFitPrompt: titlePrompt.promptText,
           segmentDescription: campaign.segmentDescription,
@@ -932,7 +988,7 @@ export async function runTitleFitStep(
             });
           }
         }
-      })
+      }
     );
   }
 
@@ -940,99 +996,91 @@ export async function runTitleFitStep(
   let fitCountInBatch = 0;
   let noFitCountInBatch = 0;
   let errorCountInBatch = 0;
+  let maxProcessedRowNumber = options.minRowNumber ?? 0;
+
+  const persistRows: TitleFitPersistRow[] = [];
   const errorLogRows: Prisma.ProcessingErrorCreateManyInput[] = [];
 
-  await prisma.$transaction(async (tx) => {
-    for (const lead of leadsToProcess) {
-      const titleKey = leadTitleKeyMap.get(lead.id)!;
-      const verdict = verdictByTitleKey.get(titleKey);
+  for (const lead of leadsToProcess) {
+    const titleKey = leadTitleKeyMap.get(lead.id)!;
+    const verdict = verdictByTitleKey.get(titleKey);
 
-      if (!verdict || verdict.status === "ERROR") {
-        errorCountInBatch++;
-        const reason =
-          verdict?.reason ?? "Title-fit evaluation failed unexpectedly.";
-        const errorCode =
-          verdict && verdict.status === "ERROR"
-            ? verdict.errorCode
-            : "AI_TITLE_FIT_ERROR";
-
-        await tx.qualificationResult.update({
-          where: { leadId: lead.id },
-          data: {
-            titleFit: "ERROR",
-            titleFitReason: reason,
-            titleFitModel: verdict?.model ?? modelUsed,
-            titleFitPromptVersion: titlePrompt.version,
-            titleFitAt: now,
-          },
-        });
-
-        await tx.lead.update({
-          where: { id: lead.id },
-          data: { finalStatus: "ERROR" },
-        });
-
-        errorLogRows.push({
-          campaignId,
-          leadId: lead.id,
-          rowNumber: lead.rowNumber,
-          stage: "TITLE_FIT",
-          errorCode,
-          message: reason,
-        });
-      } else if (verdict.status === "NO_FIT") {
-        noFitCountInBatch++;
-        await tx.qualificationResult.update({
-          where: { leadId: lead.id },
-          data: {
-            titleFit: "NO_FIT",
-            titleFitReason: verdict.reason,
-            titleFitModel: verdict.model,
-            titleFitPromptVersion: titlePrompt.version,
-            titleFitAt: now,
-          },
-        });
-
-        await tx.lead.update({
-          where: { id: lead.id },
-          data: { finalStatus: "TITLE_NO_FIT" },
-        });
-      } else {
-        fitCountInBatch++;
-        await tx.qualificationResult.update({
-          where: { leadId: lead.id },
-          data: {
-            titleFit: "FIT",
-            titleFitReason: verdict.reason,
-            titleFitModel: verdict.model,
-            titleFitPromptVersion: titlePrompt.version,
-            titleFitAt: now,
-          },
-        });
-
-        await tx.lead.update({
-          where: { id: lead.id },
-          data: { finalStatus: "PENDING" },
-        });
-      }
+    if (!verdict) {
+      continue;
     }
 
-    if (errorLogRows.length > 0) {
-      await tx.processingError.createMany({ data: errorLogRows });
+    if (lead.rowNumber > maxProcessedRowNumber) {
+      maxProcessedRowNumber = lead.rowNumber;
     }
-  });
+
+    if (verdict.status === "ERROR") {
+      errorCountInBatch++;
+      persistRows.push({
+        leadId: lead.id,
+        titleFit: "ERROR",
+        reason: verdict.reason,
+        model: verdict.model ?? modelUsed,
+        promptVersion: titlePrompt.version,
+        finalStatus: "ERROR",
+      });
+
+      errorLogRows.push({
+        campaignId,
+        jobId: options.jobId ?? null,
+        leadId: lead.id,
+        rowNumber: lead.rowNumber,
+        stage: "TITLE_FIT",
+        errorCode: verdict.errorCode,
+        message: verdict.reason,
+      });
+    } else if (verdict.status === "NO_FIT") {
+      noFitCountInBatch++;
+      persistRows.push({
+        leadId: lead.id,
+        titleFit: "NO_FIT",
+        reason: verdict.reason,
+        model: verdict.model,
+        promptVersion: titlePrompt.version,
+        finalStatus: "TITLE_NO_FIT",
+      });
+    } else {
+      fitCountInBatch++;
+      persistRows.push({
+        leadId: lead.id,
+        titleFit: "FIT",
+        reason: verdict.reason,
+        model: verdict.model,
+        promptVersion: titlePrompt.version,
+        finalStatus: "PENDING",
+      });
+    }
+  }
+
+  if (persistRows.length > 0 || errorLogRows.length > 0) {
+    await prisma.$transaction(
+      async (tx) => {
+        await bulkPersistTitleFitResults(tx, persistRows, now);
+        if (errorLogRows.length > 0) {
+          await tx.processingError.createMany({ data: errorLogRows });
+        }
+      },
+      { timeout: 30_000 }
+    );
+  }
 
   const metrics = await computeCampaignMetrics(campaignId, campaign.csvRowCount);
 
   return {
     campaignId,
     stage: "TITLE_FIT",
-    processedInBatch: leadsToProcess.length,
+    processedInBatch: persistRows.length,
     cachedHits,
     apiCallsMade,
     fitCountInBatch,
     noFitCountInBatch,
     errorCountInBatch,
+    maxProcessedRowNumber,
+    aborted,
     remainingPending: metrics.titlePendingCount,
     model: modelUsed,
     promptVersion: titlePrompt.version,

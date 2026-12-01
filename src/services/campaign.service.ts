@@ -7,6 +7,7 @@ import {
 import { prisma } from "@/lib/db";
 import { NotFoundError } from "@/lib/errors";
 import { formatNumber } from "@/lib/format";
+import { enrichProcessingJobDto } from "@/lib/pipeline/job-progress";
 import type {
   CreateCampaignInput,
   ListCampaignsQuery,
@@ -92,6 +93,113 @@ async function getQualifiedCountsMap(
   return map;
 }
 
+function aggregateMetricsFromGroupedRows(params: {
+  preprocessingRows: Array<{
+    preprocessingStatus: string;
+    _count: { _all: number };
+  }>;
+  companyFitRows: Array<{ companyFit: string; _count: { _all: number } }>;
+  titleFitRows: Array<{ titleFit: string; _count: { _all: number } }>;
+  postFitRows: Array<{ postFitStatus: string; _count: { _all: number } }>;
+  finalQualifiedLeads: number;
+  parseErrors: number;
+  fallbackCsvRowCount?: number;
+}): CampaignMetricsDto {
+  let dbLeadTotal = 0;
+  let blankEmailDrops = 0;
+  let malformedEmailDrops = 0;
+  let duplicateEmailDrops = 0;
+  let remainingAfterPreprocessing = 0;
+
+  for (const row of params.preprocessingRows) {
+    const count = row._count._all;
+    dbLeadTotal += count;
+    switch (row.preprocessingStatus) {
+      case "DROPPED_BLANK_EMAIL":
+        blankEmailDrops = count;
+        break;
+      case "DROPPED_MALFORMED_EMAIL":
+        malformedEmailDrops = count;
+        break;
+      case "DROPPED_DUPLICATE_EMAIL":
+        duplicateEmailDrops = count;
+        break;
+      case "VALID":
+        remainingAfterPreprocessing = count;
+        break;
+      default:
+        break;
+    }
+  }
+
+  let companyFitCount = 0;
+  let companyNoFitCount = 0;
+  let companyErrorCount = 0;
+  for (const row of params.companyFitRows) {
+    if (row.companyFit === "FIT") companyFitCount = row._count._all;
+    if (row.companyFit === "NO_FIT") companyNoFitCount = row._count._all;
+    if (row.companyFit === "ERROR") companyErrorCount = row._count._all;
+  }
+
+  let titleFitCount = 0;
+  let titleNoFitCount = 0;
+  let titleErrorCount = 0;
+  for (const row of params.titleFitRows) {
+    if (row.titleFit === "FIT") titleFitCount = row._count._all;
+    if (row.titleFit === "NO_FIT") titleNoFitCount = row._count._all;
+    if (row.titleFit === "ERROR") titleErrorCount = row._count._all;
+  }
+
+  let personalEmailDrops = 0;
+  let domainMismatchDrops = 0;
+  let postFitPassed = 0;
+  for (const row of params.postFitRows) {
+    if (row.postFitStatus === "PASSED") postFitPassed = row._count._all;
+    if (row.postFitStatus === "DROPPED_PERSONAL_EMAIL")
+      personalEmailDrops = row._count._all;
+    if (row.postFitStatus === "DROPPED_DOMAIN_MISMATCH")
+      domainMismatchDrops = row._count._all;
+  }
+
+  const companyPendingCount = Math.max(
+    0,
+    remainingAfterPreprocessing -
+      companyFitCount -
+      companyNoFitCount -
+      companyErrorCount
+  );
+  const titlePendingCount = Math.max(
+    0,
+    companyFitCount - titleFitCount - titleNoFitCount - titleErrorCount
+  );
+  const postFitPendingCount = Math.max(
+    0,
+    titleFitCount - postFitPassed - personalEmailDrops - domainMismatchDrops
+  );
+
+  return {
+    totalImported:
+      dbLeadTotal > 0 ? dbLeadTotal : (params.fallbackCsvRowCount ?? 0),
+    blankEmailDrops,
+    malformedEmailDrops,
+    duplicateEmailDrops,
+    parseErrors: params.parseErrors,
+    remainingAfterPreprocessing,
+    companyFitCount,
+    companyNoFitCount,
+    companyErrorCount,
+    companyPendingCount,
+    titleFitCount,
+    titleNoFitCount,
+    titleErrorCount,
+    titlePendingCount,
+    postFitPendingCount,
+    personalEmailDrops,
+    domainMismatchDrops,
+    finalQualifiedLeads: params.finalQualifiedLeads,
+  };
+}
+
 export async function computeCampaignMetrics(
   campaignId: string,
   fallbackCsvRowCount = 0
@@ -132,102 +240,58 @@ export async function computeCampaignMetrics(
     }),
   ]);
 
-  let dbLeadTotal = 0;
-  let blankEmailDrops = 0;
-  let malformedEmailDrops = 0;
-  let duplicateEmailDrops = 0;
-  let remainingAfterPreprocessing = 0;
-
-  for (const row of preprocessingRows) {
-    const count = row._count._all;
-    dbLeadTotal += count;
-    switch (row.preprocessingStatus) {
-      case "DROPPED_BLANK_EMAIL":
-        blankEmailDrops = count;
-        break;
-      case "DROPPED_MALFORMED_EMAIL":
-        malformedEmailDrops = count;
-        break;
-      case "DROPPED_DUPLICATE_EMAIL":
-        duplicateEmailDrops = count;
-        break;
-      case "VALID":
-        remainingAfterPreprocessing = count;
-        break;
-      default:
-        break;
-    }
-  }
-
-  let companyFitCount = 0;
-  let companyNoFitCount = 0;
-  let companyErrorCount = 0;
-  for (const row of companyFitRows) {
-    if (row.companyFit === "FIT") companyFitCount = row._count._all;
-    if (row.companyFit === "NO_FIT") companyNoFitCount = row._count._all;
-    if (row.companyFit === "ERROR") companyErrorCount = row._count._all;
-  }
-
-  let titleFitCount = 0;
-  let titleNoFitCount = 0;
-  let titleErrorCount = 0;
-  for (const row of titleFitRows) {
-    if (row.titleFit === "FIT") titleFitCount = row._count._all;
-    if (row.titleFit === "NO_FIT") titleNoFitCount = row._count._all;
-    if (row.titleFit === "ERROR") titleErrorCount = row._count._all;
-  }
-
-  let personalEmailDrops = 0;
-  let domainMismatchDrops = 0;
-  let postFitPassed = 0;
-  for (const row of postFitRows) {
-    if (row.postFitStatus === "PASSED") {
-      postFitPassed = row._count._all;
-    }
-    if (row.postFitStatus === "DROPPED_PERSONAL_EMAIL") {
-      personalEmailDrops = row._count._all;
-    }
-    if (row.postFitStatus === "DROPPED_DOMAIN_MISMATCH") {
-      domainMismatchDrops = row._count._all;
-    }
-  }
-
-  const companyPendingCount = Math.max(
-    0,
-    remainingAfterPreprocessing -
-      companyFitCount -
-      companyNoFitCount -
-      companyErrorCount
-  );
-  const titlePendingCount = Math.max(
-    0,
-    companyFitCount - titleFitCount - titleNoFitCount - titleErrorCount
-  );
-  const postFitPendingCount = Math.max(
-    0,
-    titleFitCount - postFitPassed - personalEmailDrops - domainMismatchDrops
-  );
-
-  return {
-    totalImported: dbLeadTotal > 0 ? dbLeadTotal : fallbackCsvRowCount,
-    blankEmailDrops,
-    malformedEmailDrops,
-    duplicateEmailDrops,
-    parseErrors,
-    remainingAfterPreprocessing,
-    companyFitCount,
-    companyNoFitCount,
-    companyErrorCount,
-    companyPendingCount,
-    titleFitCount,
-    titleNoFitCount,
-    titleErrorCount,
-    titlePendingCount,
-    postFitPendingCount,
-    personalEmailDrops,
-    domainMismatchDrops,
+  return aggregateMetricsFromGroupedRows({
+    preprocessingRows,
+    companyFitRows,
+    titleFitRows,
+    postFitRows,
     finalQualifiedLeads,
-  };
+    parseErrors,
+    fallbackCsvRowCount,
+  });
+}
+
+export async function computeGlobalPipelineMetrics(): Promise<CampaignMetricsDto> {
+  const [
+    preprocessingRows,
+    companyFitRows,
+    titleFitRows,
+    postFitRows,
+    finalQualifiedLeads,
+    parseErrors,
+  ] = await Promise.all([
+    prisma.lead.groupBy({
+      by: ["preprocessingStatus"],
+      _count: { _all: true },
+    }),
+    prisma.qualificationResult.groupBy({
+      by: ["companyFit"],
+      _count: { _all: true },
+    }),
+    prisma.qualificationResult.groupBy({
+      by: ["titleFit"],
+      _count: { _all: true },
+    }),
+    prisma.qualificationResult.groupBy({
+      by: ["postFitStatus"],
+      _count: { _all: true },
+    }),
+    prisma.qualificationResult.count({
+      where: { qualified: true },
+    }),
+    prisma.processingError.count({
+      where: { stage: { in: ["IMPORT", "PREPROCESSING"] } },
+    }),
+  ]);
+
+  return aggregateMetricsFromGroupedRows({
+    preprocessingRows,
+    companyFitRows,
+    titleFitRows,
+    postFitRows,
+    finalQualifiedLeads,
+    parseErrors,
+  });
 }
 
 function buildCampaignActivity(
@@ -303,6 +367,8 @@ export async function getDashboardData(): Promise<DashboardSummaryDto> {
     allCampaignLeadCounts,
     recentCampaignsRaw,
     recentJobsRaw,
+    activeJobsRaw,
+    pipelineMetrics,
   ] = await Promise.all([
     prisma.campaign.count(),
     prisma.campaign.count({ where: { status: "PROCESSING" } }),
@@ -323,6 +389,13 @@ export async function getDashboardData(): Promise<DashboardSummaryDto> {
       take: 8,
       include: { campaign: { select: { name: true } } },
     }),
+    prisma.processingJob.findMany({
+      where: { status: { in: ["RUNNING", "PAUSED", "QUEUED"] } },
+      orderBy: { updatedAt: "desc" },
+      take: 6,
+      include: { campaign: { select: { name: true, csvRowCount: true } } },
+    }),
+    computeGlobalPipelineMetrics(),
   ]);
 
   const totalImportedLeads = allCampaignLeadCounts.reduce(
@@ -338,6 +411,19 @@ export async function getDashboardData(): Promise<DashboardSummaryDto> {
     toCampaignListItem(c, qualifiedMap.get(c.id) ?? 0)
   );
 
+  const activeJobs = await Promise.all(
+    activeJobsRaw.map(async (job) => {
+      const m = await computeCampaignMetrics(
+        job.campaignId,
+        job.campaign.csvRowCount
+      );
+      return {
+        ...enrichProcessingJobDto(job, m),
+        campaignName: job.campaign.name,
+      };
+    })
+  );
+
   const activity = buildCampaignActivity(recentCampaignsRaw, recentJobsRaw);
 
   return {
@@ -347,6 +433,8 @@ export async function getDashboardData(): Promise<DashboardSummaryDto> {
       totalQualifiedLeads,
       processingCampaigns,
     },
+    pipelineMetrics,
+    activeJobs,
     recentCampaigns,
     activity,
   };
@@ -472,22 +560,9 @@ export async function getCampaignDetail(
       version: p.version,
       updatedAt: p.updatedAt.toISOString(),
     })),
-    jobs: campaign.processingJobs.map((j) => ({
-      id: j.id,
-      status: j.status,
-      currentStage: j.currentStage,
-      batchSize: j.batchSize,
-      totalLeads: j.totalLeads,
-      processedLeads: j.processedLeads,
-      completedBatches: j.completedBatches,
-      lastLeadRow: j.lastLeadRow,
-      pauseRequested: j.pauseRequested,
-      heartbeatAt: j.heartbeatAt?.toISOString() ?? null,
-      startedAt: j.startedAt?.toISOString() ?? null,
-      completedAt: j.completedAt?.toISOString() ?? null,
-      errorMessage: j.errorMessage,
-      createdAt: j.createdAt.toISOString(),
-    })),
+    jobs: campaign.processingJobs.map((j) =>
+      enrichProcessingJobDto(j, metrics)
+    ),
     errorCount: campaign._count.processingErrors,
     activity,
   };
