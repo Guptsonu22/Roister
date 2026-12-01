@@ -36,8 +36,9 @@ export async function streamParseCsvInBatches(
   const batchSize = options.batchSize ?? 250;
 
   let headers: string[] = [];
-  let rowCounter = 0;
-  let errorCounter = 0;
+  let recordSeq = 0;
+  let totalRows = 0;
+  let totalErrors = 0;
   let batchRows: ParsedCsvRowItem[] = [];
   let batchErrors: ParsedCsvErrorItem[] = [];
 
@@ -56,13 +57,11 @@ export async function streamParseCsvInBatches(
   });
 
   parser.on("skip", (err: Error & { lines?: number }, rawRecord: unknown) => {
-    errorCounter++;
-    const estimatedRow =
-      typeof err.lines === "number"
-        ? Math.max(1, err.lines - 1)
-        : startRowNumber + rowCounter + errorCounter;
+    const rowNumber = startRowNumber + recordSeq;
+    recordSeq++;
+    totalErrors++;
     batchErrors.push({
-      rowNumber: estimatedRow,
+      rowNumber,
       errorCode: "CSV_MALFORMED_ROW",
       message: err.message || "Malformed CSV row skipped during import.",
       rawRow: rawRecord ?? null,
@@ -89,11 +88,12 @@ export async function streamParseCsvInBatches(
   readable.pipe(parser);
 
   for await (const rawRecord of parser) {
-    const currentRowNumber = startRowNumber + rowCounter;
-    rowCounter++;
+    const currentRowNumber = startRowNumber + recordSeq;
+    recordSeq++;
+    totalRows++;
 
     if (!rawRecord || typeof rawRecord !== "object") {
-      errorCounter++;
+      totalErrors++;
       batchErrors.push({
         rowNumber: currentRowNumber,
         errorCode: "CSV_INVALID_RECORD",
@@ -102,10 +102,9 @@ export async function streamParseCsvInBatches(
       });
     } else {
       const record = rawRecord as Record<string, string>;
-      // Detect severely truncated or shifted rows when column count differs significantly
       const presentKeys = Object.keys(record);
       if (headers.length > 0 && presentKeys.length === 0) {
-        errorCounter++;
+        totalErrors++;
         batchErrors.push({
           rowNumber: currentRowNumber,
           errorCode: "CSV_EMPTY_MAPPED_ROW",
@@ -129,7 +128,7 @@ export async function streamParseCsvInBatches(
 
   return {
     headers,
-    totalRows: rowCounter,
-    totalErrors: errorCounter,
+    totalRows,
+    totalErrors,
   };
 }
