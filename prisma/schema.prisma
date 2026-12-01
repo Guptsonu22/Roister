@@ -113,14 +113,15 @@ model Campaign {
 }
 
 model CampaignPrompt {
-  id         String     @id @default(cuid())
-  campaignId String
-  type       PromptType
-  promptText String     @db.Text
-  isCustom   Boolean    @default(false)
-  version    Int        @default(1)
-  createdAt  DateTime   @default(now())
-  updatedAt  DateTime   @updatedAt
+  id                  String     @id @default(cuid())
+  campaignId          String
+  type                PromptType
+  promptText          String     @db.Text
+  generatedPromptText String     @db.Text
+  isCustom            Boolean    @default(false)
+  version             Int        @default(1)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
 
   campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
