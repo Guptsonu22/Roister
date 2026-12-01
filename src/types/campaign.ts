@@ -50,11 +50,35 @@ export type PipelineStageDto =
   | "POST_FIT"
   | "FINALIZING";
 
+export type FitStatusDto = "PENDING" | "FIT" | "NO_FIT" | "ERROR";
+
+export type TitleFitStatusDto =
+  | "PENDING"
+  | "SKIPPED"
+  | "FIT"
+  | "NO_FIT"
+  | "ERROR";
+
+export type PostFitStatusDto =
+  | "PENDING"
+  | "PASSED"
+  | "DROPPED_PERSONAL_EMAIL"
+  | "DROPPED_DOMAIN_MISMATCH";
+
 export interface IcpBasicSummaryDto {
-  numPages: number;
-  wordCount: number;
-  charCount: number;
-  previewExcerpt: string;
+  numPages?: number;
+  wordCount?: number;
+  charCount?: number;
+  previewExcerpt?: string;
+  organization?: string;
+  overview?: string;
+  targetIndustries?: string[];
+  employeeSizeRange?: string;
+  targetGeographies?: string[];
+  primaryDecisionMakers?: string[];
+  secondaryDecisionMakers?: string[];
+  positiveSignals?: string[];
+  disqualifyingSignals?: string[];
 }
 
 export interface CampaignMetricsDto {
@@ -66,8 +90,12 @@ export interface CampaignMetricsDto {
   remainingAfterPreprocessing: number;
   companyFitCount: number;
   companyNoFitCount: number;
+  companyErrorCount: number;
+  companyPendingCount: number;
   titleFitCount: number;
   titleNoFitCount: number;
+  titleErrorCount: number;
+  titlePendingCount: number;
   personalEmailDrops: number;
   domainMismatchDrops: number;
   finalQualifiedLeads: number;
@@ -183,6 +211,16 @@ export interface LeadPreviewItemDto {
   preprocessingStatus: PreprocessingStatusDto;
   finalStatus: LeadFinalStatusDto;
   dropReason: string | null;
+  qualificationResult: {
+    companyFit: FitStatusDto;
+    companyFitReason: string | null;
+    companyFitModel: string | null;
+    companyFitPromptVersion: number | null;
+    titleFit: TitleFitStatusDto;
+    titleFitReason: string | null;
+    titleFitModel: string | null;
+    titleFitPromptVersion: number | null;
+  } | null;
 }
 
 export interface PaginatedLeadsPreviewDto {

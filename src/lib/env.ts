@@ -5,7 +5,7 @@ const serverEnvSchema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   DIRECT_URL: z.string().optional(),
   AI_PROVIDER: z.enum(["gemini", "openai"]).default("gemini"),
-  AI_MODEL: z.string().min(1).default("gemini-2.5-flash"),
+  AI_MODEL: z.string().min(1).default("gemini-3-flash-preview"),
   GEMINI_API_KEY: z.string().optional().default(""),
   OPENAI_API_KEY: z.string().optional().default(""),
   PROCESSING_BATCH_SIZE: z.coerce.number().int().min(10).max(500).default(150),
@@ -48,7 +48,9 @@ export function getServerEnv(): ServerEnv {
 export function getPublicRuntimeSummary() {
   const env = process.env;
   const provider = env.AI_PROVIDER === "openai" ? "openai" : "gemini";
-  const model = env.AI_MODEL || (provider === "openai" ? "gpt-4o-mini" : "gemini-2.5-flash");
+  const model =
+    env.AI_MODEL ||
+    (provider === "openai" ? "gpt-4o-mini" : "gemini-3-flash-preview");
   const hasAiKey =
     provider === "openai"
       ? Boolean(env.OPENAI_API_KEY && env.OPENAI_API_KEY.trim().length > 0)

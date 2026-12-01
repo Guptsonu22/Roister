@@ -15,11 +15,13 @@ import { extractIcpFromPdfBuffer } from "@/lib/pdf/extract-icp";
 import { computeCampaignMetrics } from "@/services/campaign.service";
 import type {
   CampaignMetricsDto,
+  FitStatusDto,
   IcpExtractionStatusDto,
   ImportStatusDto,
   PaginatedLeadsPreviewDto,
   PaginatedProcessingErrorsDto,
   PreprocessingStatusDto,
+  TitleFitStatusDto,
 } from "@/types/campaign";
 
 export interface CsvChunkUploadInput {
@@ -484,6 +486,8 @@ export async function listCampaignLeadsPreview(
     pageSize: number;
     search?: string;
     preprocessingStatus?: PreprocessingStatusDto | "ALL";
+    companyFit?: FitStatusDto | "ALL";
+    titleFit?: TitleFitStatusDto | "ALL";
   }
 ): Promise<PaginatedLeadsPreviewDto> {
   const exists = await prisma.campaign.findUnique({
@@ -498,6 +502,20 @@ export async function listCampaignLeadsPreview(
 
   if (query.preprocessingStatus && query.preprocessingStatus !== "ALL") {
     where.preprocessingStatus = query.preprocessingStatus;
+  }
+
+  const qualWhere: Prisma.QualificationResultWhereInput = {};
+  let hasQualFilter = false;
+  if (query.companyFit && query.companyFit !== "ALL") {
+    qualWhere.companyFit = query.companyFit;
+    hasQualFilter = true;
+  }
+  if (query.titleFit && query.titleFit !== "ALL") {
+    qualWhere.titleFit = query.titleFit;
+    hasQualFilter = true;
+  }
+  if (hasQualFilter) {
+    where.qualificationResult = { is: qualWhere };
   }
 
   if (query.search) {
@@ -536,6 +554,18 @@ export async function listCampaignLeadsPreview(
         preprocessingStatus: true,
         finalStatus: true,
         dropReason: true,
+        qualificationResult: {
+          select: {
+            companyFit: true,
+            companyFitReason: true,
+            companyFitModel: true,
+            companyFitPromptVersion: true,
+            titleFit: true,
+            titleFitReason: true,
+            titleFitModel: true,
+            titleFitPromptVersion: true,
+          },
+        },
       },
     }),
   ]);

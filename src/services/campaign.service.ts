@@ -161,16 +161,20 @@ export async function computeCampaignMetrics(
 
   let companyFitCount = 0;
   let companyNoFitCount = 0;
+  let companyErrorCount = 0;
   for (const row of companyFitRows) {
     if (row.companyFit === "FIT") companyFitCount = row._count._all;
     if (row.companyFit === "NO_FIT") companyNoFitCount = row._count._all;
+    if (row.companyFit === "ERROR") companyErrorCount = row._count._all;
   }
 
   let titleFitCount = 0;
   let titleNoFitCount = 0;
+  let titleErrorCount = 0;
   for (const row of titleFitRows) {
     if (row.titleFit === "FIT") titleFitCount = row._count._all;
     if (row.titleFit === "NO_FIT") titleNoFitCount = row._count._all;
+    if (row.titleFit === "ERROR") titleErrorCount = row._count._all;
   }
 
   let personalEmailDrops = 0;
@@ -184,6 +188,18 @@ export async function computeCampaignMetrics(
     }
   }
 
+  const companyPendingCount = Math.max(
+    0,
+    remainingAfterPreprocessing -
+      companyFitCount -
+      companyNoFitCount -
+      companyErrorCount
+  );
+  const titlePendingCount = Math.max(
+    0,
+    companyFitCount - titleFitCount - titleNoFitCount - titleErrorCount
+  );
+
   return {
     totalImported: dbLeadTotal > 0 ? dbLeadTotal : fallbackCsvRowCount,
     blankEmailDrops,
@@ -193,8 +209,12 @@ export async function computeCampaignMetrics(
     remainingAfterPreprocessing,
     companyFitCount,
     companyNoFitCount,
+    companyErrorCount,
+    companyPendingCount,
     titleFitCount,
     titleNoFitCount,
+    titleErrorCount,
+    titlePendingCount,
     personalEmailDrops,
     domainMismatchDrops,
     finalQualifiedLeads,

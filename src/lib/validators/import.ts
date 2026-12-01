@@ -27,6 +27,14 @@ export const listLeadsPreviewQuerySchema = z.object({
     ])
     .optional()
     .default("ALL"),
+  companyFit: z
+    .enum(["ALL", "PENDING", "FIT", "NO_FIT", "ERROR"])
+    .optional()
+    .default("ALL"),
+  titleFit: z
+    .enum(["ALL", "PENDING", "SKIPPED", "FIT", "NO_FIT", "ERROR"])
+    .optional()
+    .default("ALL"),
 });
 
 export const listErrorsQuerySchema = z.object({
