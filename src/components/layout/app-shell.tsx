@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -59,9 +59,57 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
-function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
+function SidebarNavFallback() {
+  return (
+    <div className="flex flex-1 flex-col gap-1 p-3">
+      {NAV_ITEMS.map((item) => {
+        const Icon = item.icon;
+        return (
+          <div
+            key={item.href}
+            className="flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground"
+          >
+            <Icon className="size-4 shrink-0" />
+            <span className="truncate">{item.label}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function SidebarNavLinks({ onNavigate }: { onNavigate?: () => void }) {
   const pathname = usePathname();
 
+  return (
+    <nav className="flex flex-1 flex-col gap-1 p-3" aria-label="Primary">
+      {NAV_ITEMS.map((item) => {
+        const Icon = item.icon;
+        const active = item.isActive(pathname);
+
+        return (
+          <Link
+            key={item.href}
+            href={item.href}
+            onClick={onNavigate}
+            aria-current={active ? "page" : undefined}
+            className={cn(
+              "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors",
+              active
+                ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
+            )}
+          >
+            <Icon className="size-4 shrink-0" />
+            <span className="truncate">{item.label}</span>
+          </Link>
+        );
+      })}
+    </nav>
+  );
+}
+
+function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
       <div className="flex h-14 items-center gap-2.5 px-4">
@@ -84,30 +132,9 @@ function SidebarContent({ onNavigate }: { onNavigate?: () => void }) {
 
       <Separator />
 
-      <nav className="flex flex-1 flex-col gap-1 p-3" aria-label="Primary">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = item.isActive(pathname);
-
-          return (
-            <Link
-              key={item.href}
-              href={item.href}
-              onClick={onNavigate}
-              aria-current={active ? "page" : undefined}
-              className={cn(
-                "flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors",
-                active
-                  ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                  : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-foreground"
-              )}
-            >
-              <Icon className="size-4 shrink-0" />
-              <span className="truncate">{item.label}</span>
-            </Link>
-          );
-        })}
-      </nav>
+      <Suspense fallback={<SidebarNavFallback />}>
+        <SidebarNavLinks onNavigate={onNavigate} />
+      </Suspense>
 
       <Separator />
 

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { useParams, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import {
   ActivityIcon,
   AlertCircleIcon,
@@ -66,39 +66,55 @@ function DetailSkeleton() {
   );
 }
 
-export function CampaignDetailClient() {
-  const params = useParams<{ id: string }>();
+export function CampaignDetailClient({
+  campaignId,
+}: {
+  campaignId: string;
+}) {
   const router = useRouter();
-  const campaignId = params.id;
 
   const [detail, setDetail] = useState<CampaignDetailDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  const loadDetail = useCallback(async () => {
-    if (!campaignId) return;
+  const reloadDetail = useCallback(() => {
     setLoading(true);
     setError(null);
-    try {
-      const data = await apiFetch<CampaignDetailDto>(
-        `/api/campaigns/${campaignId}`,
-        { cache: "no-store" }
-      );
-      setDetail(data);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Unable to load campaign details."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [campaignId]);
+    setRefreshTick((t) => t + 1);
+  }, []);
 
   useEffect(() => {
-    void loadDetail();
-  }, [loadDetail]);
+    if (!campaignId) return;
+    let active = true;
+
+    apiFetch<CampaignDetailDto>(`/api/campaigns/${campaignId}`, {
+      cache: "no-store",
+    })
+      .then((data) => {
+        if (!active) return;
+        setDetail(data);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Unable to load campaign details."
+        );
+      })
+      .finally(() => {
+        if (!active) return;
+        setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [campaignId, refreshTick]);
 
   if (loading) {
     return <DetailSkeleton />;
@@ -119,11 +135,7 @@ export function CampaignDetailClient() {
           <AlertTitle>Unable to load campaign</AlertTitle>
           <AlertDescription className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <span>{error ?? "Campaign could not be found."}</span>
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void loadDetail()}
-            >
+            <Button variant="outline" size="sm" onClick={reloadDetail}>
               <RefreshCwIcon data-icon="inline-start" />
               Retry
             </Button>
@@ -557,7 +569,7 @@ export function CampaignDetailClient() {
         open={editOpen}
         onOpenChange={setEditOpen}
         campaign={detail}
-        onSaved={() => void loadDetail()}
+        onSaved={reloadDetail}
       />
 
       <DeleteCampaignDialog

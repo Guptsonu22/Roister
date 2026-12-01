@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api-client";
 import { MAX_BATCH_SIZE, MIN_BATCH_SIZE } from "@/lib/constants";
@@ -36,12 +36,15 @@ interface EditCampaignDialogProps {
   onSaved: () => void;
 }
 
-export function EditCampaignDialog({
-  open,
-  onOpenChange,
+function EditCampaignForm({
   campaign,
+  onClose,
   onSaved,
-}: EditCampaignDialogProps) {
+}: {
+  campaign: EditCampaignDialogProps["campaign"];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
   const [name, setName] = useState(campaign.name);
   const [segmentDescription, setSegmentDescription] = useState(
     campaign.segmentDescription ?? ""
@@ -49,15 +52,6 @@ export function EditCampaignDialog({
   const [batchSize, setBatchSize] = useState(String(campaign.batchSize));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    if (open) {
-      setName(campaign.name);
-      setSegmentDescription(campaign.segmentDescription ?? "");
-      setBatchSize(String(campaign.batchSize));
-      setError(null);
-    }
-  }, [open, campaign]);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -91,7 +85,7 @@ export function EditCampaignDialog({
         }),
       });
       toast.success("Campaign updated.");
-      onOpenChange(false);
+      onClose();
       onSaved();
     } catch (err) {
       const message =
@@ -104,6 +98,84 @@ export function EditCampaignDialog({
   }
 
   return (
+    <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+      <FieldGroup>
+        <Field data-invalid={Boolean(error)}>
+          <FieldLabel htmlFor="edit-campaign-name">Campaign Name</FieldLabel>
+          <Input
+            id="edit-campaign-name"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Series B SaaS CTOs - Q4"
+            maxLength={120}
+            disabled={saving}
+          />
+        </Field>
+
+        <Field>
+          <FieldLabel htmlFor="edit-segment-description">
+            Segment Description
+          </FieldLabel>
+          <Textarea
+            id="edit-segment-description"
+            value={segmentDescription}
+            onChange={(e) => setSegmentDescription(e.target.value)}
+            placeholder="Describe target industries, employee range, geographies, or segment exclusions..."
+            rows={4}
+            maxLength={2000}
+            disabled={saving}
+          />
+          <FieldDescription>
+            Used alongside the ICP PDF during Company-Fit and Title-Fit
+            evaluation.
+          </FieldDescription>
+        </Field>
+
+        <Field>
+          <FieldLabel htmlFor="edit-batch-size">Batch Size</FieldLabel>
+          <Input
+            id="edit-batch-size"
+            type="number"
+            min={MIN_BATCH_SIZE}
+            max={MAX_BATCH_SIZE}
+            value={batchSize}
+            onChange={(e) => setBatchSize(e.target.value)}
+            disabled={saving}
+          />
+          <FieldDescription>
+            Configurable between {MIN_BATCH_SIZE} and {MAX_BATCH_SIZE} leads per
+            batch.
+          </FieldDescription>
+        </Field>
+
+        {error && <FieldError>{error}</FieldError>}
+      </FieldGroup>
+
+      <DialogFooter>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onClose}
+          disabled={saving}
+        >
+          Cancel
+        </Button>
+        <Button type="submit" disabled={saving}>
+          {saving && <Spinner data-icon="inline-start" />}
+          {saving ? "Saving..." : "Save Changes"}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+export function EditCampaignDialog({
+  open,
+  onOpenChange,
+  campaign,
+  onSaved,
+}: EditCampaignDialogProps) {
+  return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
@@ -114,74 +186,14 @@ export function EditCampaignDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
-          <FieldGroup>
-            <Field data-invalid={Boolean(error)}>
-              <FieldLabel htmlFor="edit-campaign-name">Campaign Name</FieldLabel>
-              <Input
-                id="edit-campaign-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Series B SaaS CTOs - Q4"
-                maxLength={120}
-                disabled={saving}
-              />
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor="edit-segment-description">
-                Segment Description
-              </FieldLabel>
-              <Textarea
-                id="edit-segment-description"
-                value={segmentDescription}
-                onChange={(e) => setSegmentDescription(e.target.value)}
-                placeholder="Describe target industries, employee range, geographies, or segment exclusions..."
-                rows={4}
-                maxLength={2000}
-                disabled={saving}
-              />
-              <FieldDescription>
-                Used alongside the ICP PDF during Company-Fit and Title-Fit
-                evaluation.
-              </FieldDescription>
-            </Field>
-
-            <Field>
-              <FieldLabel htmlFor="edit-batch-size">Batch Size</FieldLabel>
-              <Input
-                id="edit-batch-size"
-                type="number"
-                min={MIN_BATCH_SIZE}
-                max={MAX_BATCH_SIZE}
-                value={batchSize}
-                onChange={(e) => setBatchSize(e.target.value)}
-                disabled={saving}
-              />
-              <FieldDescription>
-                Configurable between {MIN_BATCH_SIZE} and {MAX_BATCH_SIZE} leads
-                per batch.
-              </FieldDescription>
-            </Field>
-
-            {error && <FieldError>{error}</FieldError>}
-          </FieldGroup>
-
-          <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => onOpenChange(false)}
-              disabled={saving}
-            >
-              Cancel
-            </Button>
-            <Button type="submit" disabled={saving}>
-              {saving && <Spinner data-icon="inline-start" />}
-              {saving ? "Saving..." : "Save Changes"}
-            </Button>
-          </DialogFooter>
-        </form>
+        {open && (
+          <EditCampaignForm
+            key={`${campaign.id}-${campaign.name}-${campaign.batchSize}-${campaign.segmentDescription ?? ""}`}
+            campaign={campaign}
+            onClose={() => onOpenChange(false)}
+            onSaved={onSaved}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

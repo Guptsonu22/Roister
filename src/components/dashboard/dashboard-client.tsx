@@ -66,29 +66,40 @@ export function DashboardClient() {
   const [data, setData] = useState<DashboardSummaryDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  const loadDashboard = useCallback(async () => {
+  const retryLoad = useCallback(() => {
     setLoading(true);
     setError(null);
-    try {
-      const summary = await apiFetch<DashboardSummaryDto>("/api/dashboard", {
-        cache: "no-store",
-      });
-      setData(summary);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to load dashboard metrics."
-      );
-    } finally {
-      setLoading(false);
-    }
+    setRefreshTick((t) => t + 1);
   }, []);
 
   useEffect(() => {
-    void loadDashboard();
-  }, [loadDashboard]);
+    let active = true;
+
+    apiFetch<DashboardSummaryDto>("/api/dashboard", { cache: "no-store" })
+      .then((summary) => {
+        if (!active) return;
+        setData(summary);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Unable to load dashboard metrics."
+        );
+      })
+      .finally(() => {
+        if (!active) return;
+        setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [refreshTick]);
 
   if (loading) {
     return <DashboardSkeleton />;
@@ -105,11 +116,7 @@ export function DashboardClient() {
               "Check your PostgreSQL connection in Settings and try again."}
           </span>
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void loadDashboard()}
-            >
+            <Button variant="outline" size="sm" onClick={retryLoad}>
               <RefreshCwIcon data-icon="inline-start" />
               Retry
             </Button>

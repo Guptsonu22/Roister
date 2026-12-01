@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { unstable_rethrow } from "next/navigation";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { AppError } from "@/lib/errors";
@@ -141,6 +142,7 @@ export function withApiHandler<TArgs extends unknown[]>(
     try {
       return await handler(...args);
     } catch (error) {
+      unstable_rethrow(error);
       return apiError(error);
     }
   };

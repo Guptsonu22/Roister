@@ -76,6 +76,7 @@ export function CampaignsListClient() {
   const [result, setResult] = useState<PaginatedCampaignsDto | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   const [editingCampaign, setEditingCampaign] =
     useState<CampaignListItemDto | null>(null);
@@ -84,48 +85,62 @@ export function CampaignsListClient() {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      setDebouncedSearch(searchInput.trim());
-      setPage(1);
+      if (debouncedSearch !== searchInput.trim()) {
+        setLoading(true);
+        setDebouncedSearch(searchInput.trim());
+        setPage(1);
+      }
     }, 250);
     return () => clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchInput, debouncedSearch]);
 
-  const fetchCampaigns = useCallback(async () => {
+  const reloadList = useCallback(() => {
     setLoading(true);
     setError(null);
-    try {
-      const params = new URLSearchParams({
-        page: String(page),
-        pageSize: String(PAGE_SIZE),
-        status: statusFilter,
-        sort: sortOrder,
-      });
-      if (debouncedSearch) {
-        params.set("search", debouncedSearch);
-      }
-
-      const data = await apiFetch<PaginatedCampaignsDto>(
-        `/api/campaigns?${params.toString()}`,
-        { cache: "no-store" }
-      );
-      setResult(data);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load campaigns."
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [page, statusFilter, sortOrder, debouncedSearch]);
+    setRefreshTick((t) => t + 1);
+  }, []);
 
   useEffect(() => {
-    void fetchCampaigns();
-  }, [fetchCampaigns]);
+    let active = true;
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(PAGE_SIZE),
+      status: statusFilter,
+      sort: sortOrder,
+    });
+    if (debouncedSearch) {
+      params.set("search", debouncedSearch);
+    }
+
+    apiFetch<PaginatedCampaignsDto>(`/api/campaigns?${params.toString()}`, {
+      cache: "no-store",
+    })
+      .then((data) => {
+        if (!active) return;
+        setResult(data);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setError(
+          err instanceof Error ? err.message : "Failed to load campaigns."
+        );
+      })
+      .finally(() => {
+        if (!active) return;
+        setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [page, statusFilter, sortOrder, debouncedSearch, refreshTick]);
 
   const hasActiveFilters =
     Boolean(debouncedSearch) || statusFilter !== "ALL" || sortOrder !== "newest";
 
   function clearFilters() {
+    setLoading(true);
     setSearchInput("");
     setDebouncedSearch("");
     setStatusFilter("ALL");
@@ -160,6 +175,7 @@ export function CampaignsListClient() {
               <Select
                 value={statusFilter}
                 onValueChange={(value) => {
+                  setLoading(true);
                   setStatusFilter(value as CampaignStatusDto | "ALL");
                   setPage(1);
                 }}
@@ -183,6 +199,7 @@ export function CampaignsListClient() {
               <Select
                 value={sortOrder}
                 onValueChange={(value) => {
+                  setLoading(true);
                   setSortOrder(value as "newest" | "oldest" | "name");
                   setPage(1);
                 }}
@@ -215,11 +232,7 @@ export function CampaignsListClient() {
               <AlertTitle>Failed to load campaigns</AlertTitle>
               <AlertDescription className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                 <span>{error}</span>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void fetchCampaigns()}
-                >
+                <Button variant="outline" size="sm" onClick={reloadList}>
                   <RefreshCwIcon data-icon="inline-start" />
                   Retry
                 </Button>
@@ -351,7 +364,10 @@ export function CampaignsListClient() {
                     variant="outline"
                     size="sm"
                     disabled={result.page <= 1}
-                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    onClick={() => {
+                      setLoading(true);
+                      setPage((p) => Math.max(1, p - 1));
+                    }}
                   >
                     <ChevronLeftIcon data-icon="inline-start" />
                     Previous
@@ -363,9 +379,10 @@ export function CampaignsListClient() {
                     variant="outline"
                     size="sm"
                     disabled={result.page >= result.totalPages}
-                    onClick={() =>
-                      setPage((p) => Math.min(result.totalPages, p + 1))
-                    }
+                    onClick={() => {
+                      setLoading(true);
+                      setPage((p) => Math.min(result.totalPages, p + 1));
+                    }}
                   >
                     Next
                     <ChevronRightIcon data-icon="inline-end" />
@@ -384,7 +401,7 @@ export function CampaignsListClient() {
             if (!open) setEditingCampaign(null);
           }}
           campaign={editingCampaign}
-          onSaved={() => void fetchCampaigns()}
+          onSaved={reloadList}
         />
       )}
 
@@ -394,7 +411,7 @@ export function CampaignsListClient() {
           if (!open) setDeletingCampaign(null);
         }}
         campaign={deletingCampaign}
-        onDeleted={() => void fetchCampaigns()}
+        onDeleted={reloadList}
       />
     </div>
   );
