@@ -89,17 +89,20 @@ enum PipelineStage {
 // -----------------------------------------------------------------------------
 
 model Campaign {
-  id             String         @id @default(cuid())
-  name           String
-  status         CampaignStatus @default(DRAFT)
-  csvFileName    String?
-  csvRowCount    Int            @default(0)
-  icpFileName    String?
-  icpRawText     String?        @db.Text
-  icpSummaryJson Json?
-  batchSize      Int            @default(150)
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  id                 String         @id @default(cuid())
+  name               String
+  segmentDescription String?        @db.Text
+  status             CampaignStatus @default(DRAFT)
+  csvFileName        String?
+  csvFileSize        Int?
+  csvRowCount        Int            @default(0)
+  icpFileName        String?
+  icpFileSize        Int?
+  icpRawText         String?        @db.Text
+  icpSummaryJson     Json?
+  batchSize          Int            @default(150)
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
 
   prompts              CampaignPrompt[]
   leads                Lead[]
