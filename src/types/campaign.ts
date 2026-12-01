@@ -32,7 +32,8 @@ export type LeadFinalStatusDto =
   | "COMPANY_NO_FIT"
   | "TITLE_NO_FIT"
   | "DROPPED_POST_FIT"
-  | "QUALIFIED";
+  | "QUALIFIED"
+  | "ERROR";
 
 export type JobStatusDto =
   | "QUEUED"
@@ -96,6 +97,7 @@ export interface CampaignMetricsDto {
   titleNoFitCount: number;
   titleErrorCount: number;
   titlePendingCount: number;
+  postFitPendingCount: number;
   personalEmailDrops: number;
   domainMismatchDrops: number;
   finalQualifiedLeads: number;
@@ -201,8 +203,11 @@ export interface LeadPreviewItemDto {
   firstName: string | null;
   lastName: string | null;
   fullName: string | null;
+  cleanedFirstName: string | null;
+  cleanedLastName: string | null;
   jobTitle: string | null;
   companyName: string | null;
+  cleanedCompanyName: string | null;
   companyDomain: string | null;
   industry: string | null;
   employeeCount: number | null;
@@ -220,6 +225,12 @@ export interface LeadPreviewItemDto {
     titleFitReason: string | null;
     titleFitModel: string | null;
     titleFitPromptVersion: number | null;
+    postFitStatus: PostFitStatusDto;
+    postFitReason: string | null;
+    emailDomain: string | null;
+    normalizedCompanyDomain: string | null;
+    qualified: boolean;
+    qualifiedAt: string | null;
   } | null;
 }
 

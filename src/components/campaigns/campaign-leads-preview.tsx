@@ -5,6 +5,7 @@ import {
   AlertCircleIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  DownloadIcon,
   EyeIcon,
   RefreshCwIcon,
   SearchIcon,
@@ -14,8 +15,10 @@ import { apiFetch } from "@/lib/api-client";
 import { formatNumber } from "@/lib/format";
 import type {
   FitStatusDto,
+  LeadFinalStatusDto,
   LeadPreviewItemDto,
   PaginatedLeadsPreviewDto,
+  PostFitStatusDto,
   PreprocessingStatusDto,
   TitleFitStatusDto,
 } from "@/types/campaign";
@@ -55,21 +58,12 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
-const PREPROCESSING_LABELS: Record<
-  PreprocessingStatusDto,
-  { label: string; variant: "success" | "destructive" | "warning" | "outline" }
-> = {
-  PENDING: { label: "Pending", variant: "outline" },
-  VALID: { label: "Valid", variant: "success" },
-  DROPPED_BLANK_EMAIL: { label: "Blank Email", variant: "destructive" },
-  DROPPED_MALFORMED_EMAIL: { label: "Malformed Email", variant: "destructive" },
-  DROPPED_DUPLICATE_EMAIL: { label: "Duplicate Email", variant: "warning" },
-  PARSE_ERROR: { label: "Parse Error", variant: "destructive" },
-};
-
 const FIT_BADGE: Record<
   FitStatusDto | TitleFitStatusDto,
-  { label: string; variant: "success" | "destructive" | "warning" | "outline" | "secondary" }
+  {
+    label: string;
+    variant: "success" | "destructive" | "warning" | "outline" | "secondary";
+  }
 > = {
   PENDING: { label: "Pending", variant: "outline" },
   SKIPPED: { label: "Skipped", variant: "secondary" },
@@ -78,9 +72,64 @@ const FIT_BADGE: Record<
   ERROR: { label: "Error", variant: "warning" },
 };
 
-export function CampaignLeadsPreview({ campaignId }: { campaignId: string }) {
+const FINAL_STATUS_META: Record<
+  LeadFinalStatusDto,
+  {
+    label: string;
+    variant: "success" | "destructive" | "warning" | "outline" | "secondary";
+  }
+> = {
+  QUALIFIED: { label: "Qualified", variant: "success" },
+  DROPPED_POST_FIT: { label: "Post-Fit Drop", variant: "warning" },
+  TITLE_NO_FIT: { label: "Title No Fit", variant: "destructive" },
+  COMPANY_NO_FIT: { label: "Company No Fit", variant: "destructive" },
+  DROPPED_PREPROCESSING: { label: "Preprocess Drop", variant: "secondary" },
+  ERROR: { label: "AI Error", variant: "warning" },
+  PENDING: { label: "Pending", variant: "outline" },
+};
+
+const POST_FIT_LABELS: Record<PostFitStatusDto, string> = {
+  PENDING: "Pending",
+  PASSED: "Passed",
+  DROPPED_PERSONAL_EMAIL: "Personal Email",
+  DROPPED_DOMAIN_MISMATCH: "Domain Mismatch",
+};
+
+function getDisplayPersonName(lead: LeadPreviewItemDto): {
+  primary: string;
+  rawDiffers: boolean;
+  rawLabel: string;
+} {
+  const cleaned = [lead.cleanedFirstName, lead.cleanedLastName]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
+  const raw =
+    lead.fullName ||
+    [lead.firstName, lead.lastName].filter(Boolean).join(" ").trim();
+
+  const primary = cleaned || raw || "—";
+  const rawDiffers = Boolean(cleaned && raw && cleaned !== raw);
+  return { primary, rawDiffers, rawLabel: raw };
+}
+
+export function CampaignLeadsPreview({
+  campaignId,
+  defaultFinalStatus = "ALL",
+  qualifiedCount = 0,
+}: {
+  campaignId: string;
+  defaultFinalStatus?: LeadFinalStatusDto | "ALL";
+  qualifiedCount?: number;
+}) {
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [industryInput, setIndustryInput] = useState("");
+  const [debouncedIndustry, setDebouncedIndustry] = useState("");
+
+  const [finalStatusFilter, setFinalStatusFilter] = useState<
+    LeadFinalStatusDto | "ALL"
+  >(defaultFinalStatus);
   const [statusFilter, setStatusFilter] = useState<
     PreprocessingStatusDto | "ALL"
   >("ALL");
@@ -90,6 +139,9 @@ export function CampaignLeadsPreview({ campaignId }: { campaignId: string }) {
   const [titleFitFilter, setTitleFitFilter] = useState<
     TitleFitStatusDto | "ALL"
   >("ALL");
+  const [sortOrder, setSortOrder] = useState<
+    "row_asc" | "row_desc" | "name_asc" | "company_asc" | "employees_desc"
+  >("row_asc");
   const [page, setPage] = useState(1);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -102,26 +154,37 @@ export function CampaignLeadsPreview({ campaignId }: { campaignId: string }) {
 
   useEffect(() => {
     const timer = setTimeout(() => {
-      if (debouncedSearch !== searchInput.trim()) {
+      const nextSearch = searchInput.trim();
+      const nextIndustry = industryInput.trim();
+      if (
+        debouncedSearch !== nextSearch ||
+        debouncedIndustry !== nextIndustry
+      ) {
         setLoading(true);
-        setDebouncedSearch(searchInput.trim());
+        setDebouncedSearch(nextSearch);
+        setDebouncedIndustry(nextIndustry);
         setPage(1);
       }
     }, 250);
     return () => clearTimeout(timer);
-  }, [searchInput, debouncedSearch]);
+  }, [searchInput, debouncedSearch, industryInput, debouncedIndustry]);
 
   useEffect(() => {
     let active = true;
     const params = new URLSearchParams({
       page: String(page),
       pageSize: "25",
+      finalStatus: finalStatusFilter,
       preprocessingStatus: statusFilter,
       companyFit: companyFitFilter,
       titleFit: titleFitFilter,
+      sort: sortOrder,
     });
     if (debouncedSearch) {
       params.set("search", debouncedSearch);
+    }
+    if (debouncedIndustry) {
+      params.set("industry", debouncedIndustry);
     }
 
     apiFetch<PaginatedLeadsPreviewDto>(
@@ -148,54 +211,94 @@ export function CampaignLeadsPreview({ campaignId }: { campaignId: string }) {
   }, [
     campaignId,
     page,
+    finalStatusFilter,
     statusFilter,
     companyFitFilter,
     titleFitFilter,
+    sortOrder,
     debouncedSearch,
+    debouncedIndustry,
     refreshTick,
   ]);
 
+  function getQualificationStatusBadge(lead: LeadPreviewItemDto) {
+    if (
+      lead.finalStatus === "DROPPED_POST_FIT" &&
+      lead.qualificationResult?.postFitStatus
+    ) {
+      const label = POST_FIT_LABELS[lead.qualificationResult.postFitStatus];
+      return <Badge variant="warning">{label}</Badge>;
+    }
+    const meta = FINAL_STATUS_META[lead.finalStatus];
+    return <Badge variant={meta.variant}>{meta.label}</Badge>;
+  }
+
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="relative flex-1 lg:max-w-sm">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Search email, name, company, title..."
-            className="pl-8"
-            aria-label="Search campaign leads"
-          />
+      <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-1 flex-col gap-2 sm:flex-row">
+            <div className="relative flex-1 sm:max-w-xs">
+              <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search email, name, company, title..."
+                className="pl-8"
+                aria-label="Search campaign leads"
+              />
+            </div>
+
+            <Input
+              value={industryInput}
+              onChange={(e) => setIndustryInput(e.target.value)}
+              placeholder="Filter industry..."
+              className="sm:max-w-44"
+              aria-label="Filter by industry"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {qualifiedCount > 0 && (
+              <Button variant="outline" size="sm" asChild>
+                <a href={`/api/campaigns/${campaignId}/export`}>
+                  <DownloadIcon data-icon="inline-start" />
+                  Export Qualified CSV ({formatNumber(qualifiedCount)})
+                </a>
+              </Button>
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <Select
-            value={statusFilter}
+            value={finalStatusFilter}
             onValueChange={(value) => {
               setLoading(true);
-              setStatusFilter(value as PreprocessingStatusDto | "ALL");
+              setFinalStatusFilter(value as LeadFinalStatusDto | "ALL");
               setPage(1);
             }}
           >
-            <SelectTrigger
-              className="w-40"
-              aria-label="Filter preprocessing status"
-            >
-              <SelectValue placeholder="Preprocessing" />
+            <SelectTrigger className="w-44" aria-label="Filter qualification status">
+              <SelectValue placeholder="Qualification Status" />
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
-                <SelectItem value="ALL">All Imported</SelectItem>
-                <SelectItem value="VALID">Valid Only</SelectItem>
-                <SelectItem value="DROPPED_BLANK_EMAIL">Blank Email</SelectItem>
-                <SelectItem value="DROPPED_MALFORMED_EMAIL">
-                  Malformed Email
+                <SelectItem value="ALL">Status: All Leads</SelectItem>
+                <SelectItem value="QUALIFIED">Qualified Only</SelectItem>
+                <SelectItem value="DROPPED_POST_FIT">
+                  Dropped: Post-Fit
                 </SelectItem>
-                <SelectItem value="DROPPED_DUPLICATE_EMAIL">
-                  Duplicate Email
+                <SelectItem value="COMPANY_NO_FIT">
+                  Dropped: Company No-Fit
                 </SelectItem>
-                <SelectItem value="PARSE_ERROR">Parse Error</SelectItem>
+                <SelectItem value="TITLE_NO_FIT">
+                  Dropped: Title No-Fit
+                </SelectItem>
+                <SelectItem value="DROPPED_PREPROCESSING">
+                  Dropped: Preprocessing
+                </SelectItem>
+                <SelectItem value="ERROR">AI Errors</SelectItem>
               </SelectGroup>
             </SelectContent>
           </Select>
@@ -244,6 +347,67 @@ export function CampaignLeadsPreview({ campaignId }: { campaignId: string }) {
               </SelectGroup>
             </SelectContent>
           </Select>
+
+          <Select
+            value={statusFilter}
+            onValueChange={(value) => {
+              setLoading(true);
+              setStatusFilter(value as PreprocessingStatusDto | "ALL");
+              setPage(1);
+            }}
+          >
+            <SelectTrigger
+              className="w-40"
+              aria-label="Filter preprocessing status"
+            >
+              <SelectValue placeholder="Preprocessing" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="ALL">Preprocess: All</SelectItem>
+                <SelectItem value="VALID">Valid Only</SelectItem>
+                <SelectItem value="DROPPED_BLANK_EMAIL">Blank Email</SelectItem>
+                <SelectItem value="DROPPED_MALFORMED_EMAIL">
+                  Malformed Email
+                </SelectItem>
+                <SelectItem value="DROPPED_DUPLICATE_EMAIL">
+                  Duplicate Email
+                </SelectItem>
+                <SelectItem value="PARSE_ERROR">Parse Error</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+
+          <Select
+            value={sortOrder}
+            onValueChange={(value) => {
+              setLoading(true);
+              setSortOrder(
+                value as
+                  | "row_asc"
+                  | "row_desc"
+                  | "name_asc"
+                  | "company_asc"
+                  | "employees_desc"
+              );
+              setPage(1);
+            }}
+          >
+            <SelectTrigger className="w-44" aria-label="Sort leads">
+              <SelectValue placeholder="Sort by" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="row_asc">Sort: Row # (Asc)</SelectItem>
+                <SelectItem value="row_desc">Sort: Row # (Desc)</SelectItem>
+                <SelectItem value="name_asc">Sort: Person Name</SelectItem>
+                <SelectItem value="company_asc">Sort: Company Name</SelectItem>
+                <SelectItem value="employees_desc">
+                  Sort: Employees (High–Low)
+                </SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </div>
       </div>
 
@@ -280,12 +444,8 @@ export function CampaignLeadsPreview({ campaignId }: { campaignId: string }) {
             </EmptyMedia>
             <EmptyTitle>No leads found</EmptyTitle>
             <EmptyDescription>
-              {debouncedSearch ||
-              statusFilter !== "ALL" ||
-              companyFitFilter !== "ALL" ||
-              titleFitFilter !== "ALL"
-                ? "Try clearing your search or classification filters."
-                : "Upload a CSV file to import and preprocess campaign leads."}
+              Try adjusting your search query, industry, or qualification
+              filters.
             </EmptyDescription>
           </EmptyHeader>
         </Empty>
@@ -295,20 +455,29 @@ export function CampaignLeadsPreview({ campaignId }: { campaignId: string }) {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="w-14">Row</TableHead>
+                  <TableHead>Person Name</TableHead>
+                  <TableHead>Job Title</TableHead>
+                  <TableHead>Company Name</TableHead>
                   <TableHead>Email</TableHead>
-                  <TableHead>Contact</TableHead>
-                  <TableHead>Title</TableHead>
-                  <TableHead>Company</TableHead>
-                  <TableHead>Preprocess</TableHead>
+                  <TableHead>Industry</TableHead>
+                  <TableHead className="text-right">Employees</TableHead>
                   <TableHead>Company Fit</TableHead>
                   <TableHead>Title Fit</TableHead>
+                  <TableHead>Qualification</TableHead>
                   <TableHead className="text-right">Details</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {result.items.map((lead) => {
-                  const preMeta = PREPROCESSING_LABELS[lead.preprocessingStatus];
+                  const person = getDisplayPersonName(lead);
+                  const displayCompany =
+                    lead.cleanedCompanyName || lead.companyName || "—";
+                  const companyRawDiffers = Boolean(
+                    lead.cleanedCompanyName &&
+                      lead.companyName &&
+                      lead.cleanedCompanyName !== lead.companyName
+                  );
+
                   const compStatus =
                     lead.qualificationResult?.companyFit ?? "PENDING";
                   const titleStatus =
@@ -316,37 +485,45 @@ export function CampaignLeadsPreview({ campaignId }: { campaignId: string }) {
                   const compMeta = FIT_BADGE[compStatus];
                   const titleMeta = FIT_BADGE[titleStatus];
 
-                  const contactName =
-                    lead.fullName ||
-                    [lead.firstName, lead.lastName].filter(Boolean).join(" ") ||
-                    "—";
+                  const employeesDisplay =
+                    lead.employeeCount !== null &&
+                    lead.employeeCount !== undefined
+                      ? formatNumber(lead.employeeCount)
+                      : lead.employeeCountRaw || "—";
 
                   return (
                     <TableRow key={lead.id}>
-                      <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                        {lead.rowNumber}
-                      </TableCell>
-                      <TableCell className="max-w-[190px] truncate font-mono text-xs">
-                        {lead.email || "—"}
-                      </TableCell>
-                      <TableCell className="max-w-[140px] truncate">
-                        {contactName}
+                      <TableCell className="max-w-[160px]">
+                        <div className="truncate font-medium">
+                          {person.primary}
+                        </div>
+                        {person.rawDiffers && (
+                          <div className="truncate text-[11px] text-muted-foreground">
+                            Raw: {person.rawLabel}
+                          </div>
+                        )}
                       </TableCell>
                       <TableCell className="max-w-[160px] truncate text-muted-foreground">
                         {lead.jobTitle || "—"}
                       </TableCell>
-                      <TableCell className="max-w-[160px]">
+                      <TableCell className="max-w-[180px]">
                         <div className="truncate font-medium">
-                          {lead.companyName || "—"}
+                          {displayCompany}
                         </div>
-                        {lead.companyDomain && (
-                          <div className="truncate font-mono text-[11px] text-muted-foreground">
-                            {lead.companyDomain}
-                          </div>
-                        )}
+                        <div className="truncate font-mono text-[11px] text-muted-foreground">
+                          {companyRawDiffers
+                            ? `Raw: ${lead.companyName}`
+                            : lead.companyDomain || "—"}
+                        </div>
                       </TableCell>
-                      <TableCell>
-                        <Badge variant={preMeta.variant}>{preMeta.label}</Badge>
+                      <TableCell className="max-w-[190px] truncate font-mono text-xs">
+                        {lead.email || "—"}
+                      </TableCell>
+                      <TableCell className="max-w-[140px] truncate text-xs text-muted-foreground">
+                        {lead.industry || "—"}
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                        {employeesDisplay}
                       </TableCell>
                       <TableCell>
                         {lead.preprocessingStatus === "VALID" ? (
@@ -370,6 +547,7 @@ export function CampaignLeadsPreview({ campaignId }: { campaignId: string }) {
                           </span>
                         )}
                       </TableCell>
+                      <TableCell>{getQualificationStatusBadge(lead)}</TableCell>
                       <TableCell className="text-right">
                         <Button
                           variant="ghost"
@@ -437,17 +615,50 @@ export function CampaignLeadsPreview({ campaignId }: { campaignId: string }) {
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>
-              Lead Inspection &middot; Row #{selectedLead?.rowNumber}
+              Lead Detail &middot; Row #{selectedLead?.rowNumber}
             </DialogTitle>
             <DialogDescription>
               {selectedLead?.email || "No email"} &middot;{" "}
-              {selectedLead?.companyName || "Unknown company"}
+              {selectedLead?.cleanedCompanyName ||
+                selectedLead?.companyName ||
+                "Unknown company"}
             </DialogDescription>
           </DialogHeader>
 
           {selectedLead && (
             <div className="flex flex-col gap-4 text-sm">
               <div className="grid grid-cols-2 gap-3 rounded-lg border border-border p-3 text-xs">
+                <div>
+                  <span className="text-muted-foreground">
+                    Cleaned Person Name
+                  </span>
+                  <p className="font-medium text-foreground">
+                    {getDisplayPersonName(selectedLead).primary}
+                  </p>
+                  {getDisplayPersonName(selectedLead).rawDiffers && (
+                    <p className="text-[11px] text-muted-foreground">
+                      Raw: {getDisplayPersonName(selectedLead).rawLabel}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <span className="text-muted-foreground">
+                    Cleaned Company Name
+                  </span>
+                  <p className="font-medium text-foreground">
+                    {selectedLead.cleanedCompanyName ||
+                      selectedLead.companyName ||
+                      "—"}
+                  </p>
+                  {selectedLead.cleanedCompanyName &&
+                    selectedLead.companyName &&
+                    selectedLead.cleanedCompanyName !==
+                      selectedLead.companyName && (
+                      <p className="text-[11px] text-muted-foreground">
+                        Raw: {selectedLead.companyName}
+                      </p>
+                    )}
+                </div>
                 <div>
                   <span className="text-muted-foreground">Job Title</span>
                   <p className="font-medium text-foreground">
@@ -458,22 +669,25 @@ export function CampaignLeadsPreview({ campaignId }: { campaignId: string }) {
                   <span className="text-muted-foreground">Industry / Size</span>
                   <p className="font-medium text-foreground">
                     {selectedLead.industry || "—"} (
-                    {selectedLead.employeeCountRaw ||
-                      selectedLead.employeeCount ||
+                    {selectedLead.employeeCount ??
+                      selectedLead.employeeCountRaw ??
                       "—"}
                     )
                   </p>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">Location</span>
-                  <p className="font-medium text-foreground">
-                    {selectedLead.location || "—"}
+                  <span className="text-muted-foreground">Email Domain</span>
+                  <p className="font-mono text-foreground">
+                    {selectedLead.qualificationResult?.emailDomain || "—"}
                   </p>
                 </div>
                 <div>
-                  <span className="text-muted-foreground">Domain</span>
+                  <span className="text-muted-foreground">Company Domain</span>
                   <p className="font-mono text-foreground">
-                    {selectedLead.companyDomain || "—"}
+                    {selectedLead.qualificationResult
+                      ?.normalizedCompanyDomain ||
+                      selectedLead.companyDomain ||
+                      "—"}
                   </p>
                 </div>
               </div>
@@ -481,7 +695,7 @@ export function CampaignLeadsPreview({ campaignId }: { campaignId: string }) {
               {selectedLead.dropReason && (
                 <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs">
                   <span className="font-semibold text-destructive">
-                    Preprocessing Drop Reason
+                    Drop Reason
                   </span>
                   <p className="mt-1 text-foreground">
                     {selectedLead.dropReason}
@@ -565,6 +779,29 @@ export function CampaignLeadsPreview({ campaignId }: { campaignId: string }) {
                     </div>
                     <p className="mt-1.5 leading-relaxed text-muted-foreground">
                       {selectedLead.qualificationResult.titleFitReason ||
+                        "Not evaluated yet."}
+                    </p>
+                  </div>
+
+                  <div className="rounded-lg border border-border p-3 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">Post-Fit Validation</span>
+                      <Badge
+                        variant={
+                          selectedLead.qualificationResult.qualified
+                            ? "success"
+                            : "outline"
+                        }
+                      >
+                        {
+                          POST_FIT_LABELS[
+                            selectedLead.qualificationResult.postFitStatus
+                          ]
+                        }
+                      </Badge>
+                    </div>
+                    <p className="mt-1.5 leading-relaxed text-muted-foreground">
+                      {selectedLead.qualificationResult.postFitReason ||
                         "Not evaluated yet."}
                     </p>
                   </div>

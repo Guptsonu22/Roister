@@ -8,6 +8,7 @@ import {
   AlertCircleIcon,
   ArrowLeftIcon,
   CheckCircle2Icon,
+  DownloadIcon,
   FileSpreadsheetIcon,
   FileTextIcon,
   LayersIcon,
@@ -15,6 +16,7 @@ import {
   RefreshCwIcon,
   Trash2Icon,
   UploadCloudIcon,
+  UsersIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api-client";
@@ -104,6 +106,7 @@ export function CampaignDetailClient({
   const [error, setError] = useState<string | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState("overview");
   const [refreshTick, setRefreshTick] = useState(0);
 
   const [uploadingCsv, setUploadingCsv] = useState(false);
@@ -302,8 +305,10 @@ export function CampaignDetailClient({
   const qualificationRows = [
     { label: "Company fit count", value: detail.metrics.companyFitCount },
     { label: "Company no-fit count", value: detail.metrics.companyNoFitCount },
+    { label: "Company fit errors", value: detail.metrics.companyErrorCount },
     { label: "Title fit count", value: detail.metrics.titleFitCount },
     { label: "Title no-fit count", value: detail.metrics.titleNoFitCount },
+    { label: "Title fit errors", value: detail.metrics.titleErrorCount },
     { label: "Personal email drops", value: detail.metrics.personalEmailDrops },
     {
       label: "Domain mismatch drops",
@@ -341,7 +346,21 @@ export function CampaignDetailClient({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" asChild>
+            <Link href={`/campaigns/${detail.id}/qualified`}>
+              <UsersIcon data-icon="inline-start" />
+              Qualified ({formatNumber(detail.metrics.finalQualifiedLeads)})
+            </Link>
+          </Button>
+          {detail.metrics.finalQualifiedLeads > 0 && (
+            <Button variant="outline" asChild>
+              <a href={`/api/campaigns/${detail.id}/export`}>
+                <DownloadIcon data-icon="inline-start" />
+                Export CSV
+              </a>
+            </Button>
+          )}
           <Button variant="outline" onClick={() => setEditOpen(true)}>
             <PencilIcon data-icon="inline-start" />
             Edit
@@ -424,7 +443,11 @@ export function CampaignDetailClient({
       </div>
 
       {/* Tabs */}
-      <Tabs defaultValue="overview" className="flex flex-col gap-4">
+      <Tabs
+        value={activeTab}
+        onValueChange={setActiveTab}
+        className="flex flex-col gap-4"
+      >
         <TabsList>
           <TabsTrigger value="overview">Overview</TabsTrigger>
           <TabsTrigger value="prompts">Prompts</TabsTrigger>
@@ -442,6 +465,7 @@ export function CampaignDetailClient({
             campaignId={detail.id}
             hasPrompts={detail.prompts.length >= 2}
             metrics={detail.metrics}
+            onOpenPrompts={() => setActiveTab("prompts")}
             onProgress={() => void refreshSilently()}
           />
 
@@ -722,14 +746,17 @@ export function CampaignDetailClient({
         <TabsContent value="leads">
           <Card>
             <CardHeader>
-              <CardTitle>Preprocessed Campaign Leads</CardTitle>
+              <CardTitle>Campaign Leads &amp; Qualification Results</CardTitle>
               <CardDescription>
-                Inspect valid leads and dropped rows with exact preprocessing
-                drop reasons.
+                Inspect cleaned person/company names, AI fit scores, post-fit
+                checks, and export final qualified leads.
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <CampaignLeadsPreview campaignId={detail.id} />
+              <CampaignLeadsPreview
+                campaignId={detail.id}
+                qualifiedCount={detail.metrics.finalQualifiedLeads}
+              />
             </CardContent>
           </Card>
         </TabsContent>

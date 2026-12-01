@@ -18,8 +18,10 @@ import type {
   FitStatusDto,
   IcpExtractionStatusDto,
   ImportStatusDto,
+  LeadFinalStatusDto,
   PaginatedLeadsPreviewDto,
   PaginatedProcessingErrorsDto,
+  PostFitStatusDto,
   PreprocessingStatusDto,
   TitleFitStatusDto,
 } from "@/types/campaign";
@@ -488,6 +490,15 @@ export async function listCampaignLeadsPreview(
     preprocessingStatus?: PreprocessingStatusDto | "ALL";
     companyFit?: FitStatusDto | "ALL";
     titleFit?: TitleFitStatusDto | "ALL";
+    finalStatus?: LeadFinalStatusDto | "ALL";
+    postFitStatus?: PostFitStatusDto | "ALL";
+    industry?: string;
+    sort?:
+      | "row_asc"
+      | "row_desc"
+      | "name_asc"
+      | "company_asc"
+      | "employees_desc";
   }
 ): Promise<PaginatedLeadsPreviewDto> {
   const exists = await prisma.campaign.findUnique({
@@ -504,6 +515,14 @@ export async function listCampaignLeadsPreview(
     where.preprocessingStatus = query.preprocessingStatus;
   }
 
+  if (query.finalStatus && query.finalStatus !== "ALL") {
+    where.finalStatus = query.finalStatus;
+  }
+
+  if (query.industry && query.industry.trim().length > 0) {
+    where.industry = { contains: query.industry.trim(), mode: "insensitive" };
+  }
+
   const qualWhere: Prisma.QualificationResultWhereInput = {};
   let hasQualFilter = false;
   if (query.companyFit && query.companyFit !== "ALL") {
@@ -512,6 +531,10 @@ export async function listCampaignLeadsPreview(
   }
   if (query.titleFit && query.titleFit !== "ALL") {
     qualWhere.titleFit = query.titleFit;
+    hasQualFilter = true;
+  }
+  if (query.postFitStatus && query.postFitStatus !== "ALL") {
+    qualWhere.postFitStatus = query.postFitStatus;
     hasQualFilter = true;
   }
   if (hasQualFilter) {
@@ -523,10 +546,23 @@ export async function listCampaignLeadsPreview(
       { email: { contains: query.search, mode: "insensitive" } },
       { firstName: { contains: query.search, mode: "insensitive" } },
       { lastName: { contains: query.search, mode: "insensitive" } },
+      { cleanedFirstName: { contains: query.search, mode: "insensitive" } },
+      { cleanedCompanyName: { contains: query.search, mode: "insensitive" } },
       { companyName: { contains: query.search, mode: "insensitive" } },
       { jobTitle: { contains: query.search, mode: "insensitive" } },
     ];
   }
+
+  const orderBy: Prisma.LeadOrderByWithRelationInput[] =
+    query.sort === "row_desc"
+      ? [{ rowNumber: "desc" }]
+      : query.sort === "name_asc"
+        ? [{ cleanedFirstName: "asc" }, { firstName: "asc" }, { rowNumber: "asc" }]
+        : query.sort === "company_asc"
+          ? [{ cleanedCompanyName: "asc" }, { companyName: "asc" }, { rowNumber: "asc" }]
+          : query.sort === "employees_desc"
+            ? [{ employeeCount: "desc" }, { rowNumber: "asc" }]
+            : [{ rowNumber: "asc" }];
 
   const skip = (query.page - 1) * query.pageSize;
 
@@ -534,7 +570,7 @@ export async function listCampaignLeadsPreview(
     prisma.lead.count({ where }),
     prisma.lead.findMany({
       where,
-      orderBy: { rowNumber: "asc" },
+      orderBy,
       skip,
       take: query.pageSize,
       select: {
@@ -544,8 +580,11 @@ export async function listCampaignLeadsPreview(
         firstName: true,
         lastName: true,
         fullName: true,
+        cleanedFirstName: true,
+        cleanedLastName: true,
         jobTitle: true,
         companyName: true,
+        cleanedCompanyName: true,
         companyDomain: true,
         industry: true,
         employeeCount: true,
@@ -564,6 +603,12 @@ export async function listCampaignLeadsPreview(
             titleFitReason: true,
             titleFitModel: true,
             titleFitPromptVersion: true,
+            postFitStatus: true,
+            postFitReason: true,
+            emailDomain: true,
+            normalizedCompanyDomain: true,
+            qualified: true,
+            qualifiedAt: true,
           },
         },
       },
@@ -571,7 +616,16 @@ export async function listCampaignLeadsPreview(
   ]);
 
   return {
-    items: rows,
+    items: rows.map((row) => ({
+      ...row,
+      qualificationResult: row.qualificationResult
+        ? {
+            ...row.qualificationResult,
+            qualifiedAt:
+              row.qualificationResult.qualifiedAt?.toISOString() ?? null,
+          }
+        : null,
+    })),
     total,
     page: query.page,
     pageSize: query.pageSize,

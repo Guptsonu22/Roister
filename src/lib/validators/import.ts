@@ -35,6 +35,34 @@ export const listLeadsPreviewQuerySchema = z.object({
     .enum(["ALL", "PENDING", "SKIPPED", "FIT", "NO_FIT", "ERROR"])
     .optional()
     .default("ALL"),
+  finalStatus: z
+    .enum([
+      "ALL",
+      "PENDING",
+      "DROPPED_PREPROCESSING",
+      "COMPANY_NO_FIT",
+      "TITLE_NO_FIT",
+      "DROPPED_POST_FIT",
+      "QUALIFIED",
+      "ERROR",
+    ])
+    .optional()
+    .default("ALL"),
+  postFitStatus: z
+    .enum([
+      "ALL",
+      "PENDING",
+      "PASSED",
+      "DROPPED_PERSONAL_EMAIL",
+      "DROPPED_DOMAIN_MISMATCH",
+    ])
+    .optional()
+    .default("ALL"),
+  industry: z.string().trim().max(120).optional().default(""),
+  sort: z
+    .enum(["row_asc", "row_desc", "name_asc", "company_asc", "employees_desc"])
+    .optional()
+    .default("row_asc"),
 });
 
 export const listErrorsQuerySchema = z.object({

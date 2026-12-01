@@ -18,6 +18,10 @@ export const GET = withApiHandler(
       preprocessingStatus: sp.get("preprocessingStatus") ?? undefined,
       companyFit: sp.get("companyFit") ?? undefined,
       titleFit: sp.get("titleFit") ?? undefined,
+      finalStatus: sp.get("finalStatus") ?? undefined,
+      postFitStatus: sp.get("postFitStatus") ?? undefined,
+      industry: sp.get("industry") ?? undefined,
+      sort: sp.get("sort") ?? undefined,
     });
 
     const data = await listCampaignLeadsPreview(id, query);

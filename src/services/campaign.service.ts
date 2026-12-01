@@ -179,7 +179,11 @@ export async function computeCampaignMetrics(
 
   let personalEmailDrops = 0;
   let domainMismatchDrops = 0;
+  let postFitPassed = 0;
   for (const row of postFitRows) {
+    if (row.postFitStatus === "PASSED") {
+      postFitPassed = row._count._all;
+    }
     if (row.postFitStatus === "DROPPED_PERSONAL_EMAIL") {
       personalEmailDrops = row._count._all;
     }
@@ -199,6 +203,10 @@ export async function computeCampaignMetrics(
     0,
     companyFitCount - titleFitCount - titleNoFitCount - titleErrorCount
   );
+  const postFitPendingCount = Math.max(
+    0,
+    titleFitCount - postFitPassed - personalEmailDrops - domainMismatchDrops
+  );
 
   return {
     totalImported: dbLeadTotal > 0 ? dbLeadTotal : fallbackCsvRowCount,
@@ -215,6 +223,7 @@ export async function computeCampaignMetrics(
     titleNoFitCount,
     titleErrorCount,
     titlePendingCount,
+    postFitPendingCount,
     personalEmailDrops,
     domainMismatchDrops,
     finalQualifiedLeads,
