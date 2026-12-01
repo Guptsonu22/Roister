@@ -81,6 +81,15 @@
   --sidebar-accent-foreground: #0f172a;
   --sidebar-border: #e2e8f0;
   --sidebar-ring: #2563eb;
+  --status-success: #ecfdf5;
+  --status-success-foreground: #047857;
+  --status-success-border: #a7f3d0;
+  --status-warning: #fffbeb;
+  --status-warning-foreground: #b45309;
+  --status-warning-border: #fde68a;
+  --status-info: #eff6ff;
+  --status-info-foreground: #1d4ed8;
+  --status-info-border: #bfdbfe;
 }
 
 .dark {
@@ -115,6 +124,15 @@
   --sidebar-accent-foreground: #f8fafc;
   --sidebar-border: #1e293b;
   --sidebar-ring: #3b82f6;
+  --status-success: #064e3b;
+  --status-success-foreground: #6ee7b7;
+  --status-success-border: #065f46;
+  --status-warning: #78350f;
+  --status-warning-foreground: #fcd34d;
+  --status-warning-border: #92400e;
+  --status-info: #1e3a8a;
+  --status-info-foreground: #93c5fd;
+  --status-info-border: #1d4ed8;
 }
 
 @layer base {
