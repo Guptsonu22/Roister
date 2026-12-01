@@ -13,7 +13,6 @@ import {
   LayersIcon,
   PencilIcon,
   RefreshCwIcon,
-  SparklesIcon,
   Trash2Icon,
   UploadCloudIcon,
 } from "lucide-react";
@@ -26,10 +25,12 @@ import type {
   IcpBasicSummaryDto,
 } from "@/types/campaign";
 import type { IcpUploadResultDto } from "@/services/import.service";
+import { AiQualificationPanel } from "@/components/campaigns/ai-qualification-panel";
 import { CampaignErrorsList } from "@/components/campaigns/campaign-errors-list";
 import { CampaignLeadsPreview } from "@/components/campaigns/campaign-leads-preview";
 import { DeleteCampaignDialog } from "@/components/campaigns/delete-campaign-dialog";
 import { EditCampaignDialog } from "@/components/campaigns/edit-campaign-dialog";
+import { PromptEditorPanel } from "@/components/campaigns/prompt-editor-panel";
 import { StatusBadge } from "@/components/campaigns/status-badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -114,6 +115,19 @@ export function CampaignDetailClient({
     setError(null);
     setRefreshTick((t) => t + 1);
   }, []);
+
+  const refreshSilently = useCallback(async () => {
+    if (!campaignId) return;
+    try {
+      const data = await apiFetch<CampaignDetailDto>(
+        `/api/campaigns/${campaignId}`,
+        { cache: "no-store" }
+      );
+      setDetail(data);
+    } catch {
+      // Keep current state if background refresh fails
+    }
+  }, [campaignId]);
 
   useEffect(() => {
     if (!campaignId) return;
@@ -424,6 +438,13 @@ export function CampaignDetailClient({
         </TabsList>
 
         <TabsContent value="overview" className="flex flex-col gap-6">
+          <AiQualificationPanel
+            campaignId={detail.id}
+            hasPrompts={detail.prompts.length >= 2}
+            metrics={detail.metrics}
+            onProgress={() => void refreshSilently()}
+          />
+
           <div className="grid gap-6 lg:grid-cols-2">
             {/* Uploaded File & ICP Information */}
             <Card>
@@ -687,55 +708,15 @@ export function CampaignDetailClient({
         </TabsContent>
 
         <TabsContent value="prompts">
-          <Card>
-            <CardHeader>
-              <CardTitle>ICP &amp; Qualification Prompts</CardTitle>
-              <CardDescription>
-                Auto-generated Company-Fit and Title-Fit prompts derived from
-                your extracted ICP text.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              {detail.prompts.length === 0 ? (
-                <Empty className="border border-dashed py-12">
-                  <EmptyHeader>
-                    <EmptyMedia variant="icon">
-                      <SparklesIcon />
-                    </EmptyMedia>
-                    <EmptyTitle>Prompt generation activates in Phase 4</EmptyTitle>
-                    <EmptyDescription>
-                      {detail.icpExtractionStatus === "EXTRACTED"
-                        ? `Extracted ${formatNumber(
-                            icpSummary?.wordCount ?? 0
-                          )} words from ${detail.icpFileName}. Editable Company-Fit and Title-Fit prompt generation runs in Phase 4.`
-                        : "Upload a readable text-based ICP PDF to generate editable prompts."}
-                    </EmptyDescription>
-                  </EmptyHeader>
-                </Empty>
-              ) : (
-                <div className="flex flex-col gap-4">
-                  {detail.prompts.map((prompt) => (
-                    <div
-                      key={prompt.id}
-                      className="rounded-lg border border-border p-4"
-                    >
-                      <div className="mb-2 flex items-center justify-between">
-                        <span className="text-sm font-semibold">
-                          {prompt.type === "COMPANY_FIT"
-                            ? "Company-Fit Prompt"
-                            : "Title-Fit Prompt"}
-                        </span>
-                        <Badge variant="secondary">v{prompt.version}</Badge>
-                      </div>
-                      <pre className="whitespace-pre-wrap font-mono text-xs text-muted-foreground">
-                        {prompt.promptText}
-                      </pre>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardContent>
-          </Card>
+          <PromptEditorPanel
+            campaignId={detail.id}
+            hasIcpContext={Boolean(
+              detail.icpRawText?.trim() || detail.segmentDescription?.trim()
+            )}
+            icpSummary={icpSummary}
+            prompts={detail.prompts}
+            onUpdated={() => void refreshSilently()}
+          />
         </TabsContent>
 
         <TabsContent value="leads">

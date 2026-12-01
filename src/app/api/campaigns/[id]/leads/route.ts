@@ -16,6 +16,8 @@ export const GET = withApiHandler(
       pageSize: sp.get("pageSize") ?? undefined,
       search: sp.get("search") ?? undefined,
       preprocessingStatus: sp.get("preprocessingStatus") ?? undefined,
+      companyFit: sp.get("companyFit") ?? undefined,
+      titleFit: sp.get("titleFit") ?? undefined,
     });
 
     const data = await listCampaignLeadsPreview(id, query);
