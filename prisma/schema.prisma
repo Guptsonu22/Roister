@@ -1,0 +1,248 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum CampaignStatus {
+  DRAFT
+  READY
+  PROCESSING
+  PAUSED
+  COMPLETED
+  FAILED
+}
+
+enum PromptType {
+  COMPANY_FIT
+  TITLE_FIT
+}
+
+enum PreprocessingStatus {
+  PENDING
+  VALID
+  DROPPED_BLANK_EMAIL
+  DROPPED_MALFORMED_EMAIL
+  DROPPED_DUPLICATE_EMAIL
+  PARSE_ERROR
+}
+
+enum LeadFinalStatus {
+  PENDING
+  DROPPED_PREPROCESSING
+  COMPANY_NO_FIT
+  TITLE_NO_FIT
+  DROPPED_POST_FIT
+  QUALIFIED
+}
+
+enum FitStatus {
+  PENDING
+  FIT
+  NO_FIT
+  ERROR
+}
+
+enum TitleFitStatus {
+  PENDING
+  SKIPPED
+  FIT
+  NO_FIT
+  ERROR
+}
+
+enum PostFitStatus {
+  PENDING
+  PASSED
+  DROPPED_PERSONAL_EMAIL
+  DROPPED_DOMAIN_MISMATCH
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  PAUSED
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+enum PipelineStage {
+  PREPROCESSING
+  PROMPT_GENERATION
+  COMPANY_FIT
+  TITLE_FIT
+  POST_FIT
+  FINALIZING
+}
+
+// -----------------------------------------------------------------------------
+// Core Tables
+// -----------------------------------------------------------------------------
+
+model Campaign {
+  id             String         @id @default(cuid())
+  name           String
+  status         CampaignStatus @default(DRAFT)
+  csvFileName    String?
+  csvRowCount    Int            @default(0)
+  icpFileName    String?
+  icpRawText     String?        @db.Text
+  icpSummaryJson Json?
+  batchSize      Int            @default(150)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  prompts              CampaignPrompt[]
+  leads                Lead[]
+  qualificationResults QualificationResult[]
+  processingJobs       ProcessingJob[]
+  processingErrors     ProcessingError[]
+
+  @@index([status, createdAt])
+  @@index([createdAt])
+  @@map("campaigns")
+}
+
+model CampaignPrompt {
+  id         String     @id @default(cuid())
+  campaignId String
+  type       PromptType
+  promptText String     @db.Text
+  isCustom   Boolean    @default(false)
+  version    Int        @default(1)
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, type])
+  @@index([campaignId])
+  @@map("campaign_prompts")
+}
+
+model Lead {
+  id                  String              @id @default(cuid())
+  campaignId          String
+  rowNumber           Int
+  rawJson             Json
+  email               String?
+  emailNormalized     String?
+  firstName           String?
+  lastName            String?
+  fullName            String?
+  cleanedFirstName    String?
+  cleanedLastName     String?
+  jobTitle            String?
+  companyName         String?
+  cleanedCompanyName  String?
+  companyDomain       String?
+  companyWebsite      String?
+  companyDescription  String?             @db.Text
+  industry            String?
+  employeeCount       Int?
+  employeeCountRaw    String?
+  location            String?
+  preprocessingStatus PreprocessingStatus @default(PENDING)
+  finalStatus         LeadFinalStatus     @default(PENDING)
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+
+  campaign            Campaign             @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  qualificationResult QualificationResult?
+  processingErrors    ProcessingError[]
+
+  @@index([campaignId, rowNumber])
+  @@index([campaignId, emailNormalized])
+  @@index([campaignId, preprocessingStatus])
+  @@index([campaignId, finalStatus])
+  @@map("leads")
+}
+
+model QualificationResult {
+  id                      String         @id @default(cuid())
+  campaignId              String
+  leadId                  String         @unique
+  companyKey              String?
+  companyFit              FitStatus      @default(PENDING)
+  companyFitReason        String?        @db.Text
+  companyFitModel         String?
+  companyFitAt            DateTime?
+  titleFit                TitleFitStatus @default(PENDING)
+  titleFitReason          String?        @db.Text
+  titleFitModel           String?
+  titleFitAt              DateTime?
+  postFitStatus           PostFitStatus  @default(PENDING)
+  postFitReason           String?        @db.Text
+  emailDomain             String?
+  normalizedCompanyDomain String?
+  qualified               Boolean        @default(false)
+  qualifiedAt             DateTime?
+  createdAt               DateTime       @default(now())
+  updatedAt               DateTime       @updatedAt
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  lead     Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@index([campaignId, companyFit])
+  @@index([campaignId, titleFit])
+  @@index([campaignId, postFitStatus])
+  @@index([campaignId, qualified])
+  @@index([campaignId, companyKey])
+  @@map("qualification_results")
+}
+
+model ProcessingJob {
+  id               String        @id @default(cuid())
+  campaignId       String
+  status           JobStatus     @default(QUEUED)
+  currentStage     PipelineStage @default(PREPROCESSING)
+  batchSize        Int           @default(150)
+  totalLeads       Int           @default(0)
+  processedLeads   Int           @default(0)
+  completedBatches Int           @default(0)
+  lastLeadRow      Int           @default(0)
+  pauseRequested   Boolean       @default(false)
+  heartbeatAt      DateTime?
+  startedAt        DateTime?
+  completedAt      DateTime?
+  errorMessage     String?       @db.Text
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  campaign         Campaign          @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  processingErrors ProcessingError[]
+
+  @@index([campaignId, status])
+  @@index([status, heartbeatAt])
+  @@map("processing_jobs")
+}
+
+model ProcessingError {
+  id         String   @id @default(cuid())
+  campaignId String
+  jobId      String?
+  leadId     String?
+  stage      String
+  rowNumber  Int?
+  rawRow     Json?
+  errorCode  String
+  message    String   @db.Text
+  createdAt  DateTime @default(now())
+
+  campaign Campaign       @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  job      ProcessingJob? @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  lead     Lead?          @relation(fields: [leadId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId, stage])
+  @@index([jobId])
+  @@map("processing_errors")
+}
