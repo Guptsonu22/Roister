@@ -1,4 +1,9 @@
-import { CampaignStatus, Prisma } from "@prisma/client";
+import {
+  CampaignStatus,
+  IcpExtractionStatus,
+  ImportStatus,
+  Prisma,
+} from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { NotFoundError } from "@/lib/errors";
 import { formatNumber } from "@/lib/format";
@@ -21,6 +26,8 @@ type CampaignWithLeadCount = {
   name: string;
   segmentDescription: string | null;
   status: CampaignStatus;
+  importStatus: ImportStatus;
+  icpExtractionStatus: IcpExtractionStatus;
   csvFileName: string | null;
   csvFileSize: number | null;
   csvRowCount: number;
@@ -45,6 +52,8 @@ function toCampaignListItem(
     name: campaign.name,
     segmentDescription: campaign.segmentDescription,
     status: campaign.status,
+    importStatus: campaign.importStatus,
+    icpExtractionStatus: campaign.icpExtractionStatus,
     csvFileName: campaign.csvFileName,
     csvFileSize: campaign.csvFileSize,
     icpFileName: campaign.icpFileName,
@@ -404,13 +413,24 @@ export async function getCampaignDetail(
     name: campaign.name,
     segmentDescription: campaign.segmentDescription,
     status: campaign.status,
+    importStatus: campaign.importStatus,
+    icpExtractionStatus: campaign.icpExtractionStatus,
+    icpExtractionError: campaign.icpExtractionError,
+    icpRawText: campaign.icpRawText,
+    icpSummaryJson:
+      campaign.icpSummaryJson && typeof campaign.icpSummaryJson === "object"
+        ? (campaign.icpSummaryJson as Record<string, unknown>)
+        : null,
+    csvHeaders: Array.isArray(campaign.csvHeadersJson)
+      ? (campaign.csvHeadersJson as string[])
+      : [],
     batchSize: campaign.batchSize,
     csvFileName: campaign.csvFileName,
     csvFileSize: campaign.csvFileSize,
     csvRowCount: campaign.csvRowCount,
     icpFileName: campaign.icpFileName,
     icpFileSize: campaign.icpFileSize,
-    icpExtracted: Boolean(campaign.icpRawText || campaign.icpSummaryJson),
+    icpExtracted: campaign.icpExtractionStatus === "EXTRACTED",
     createdAt: campaign.createdAt.toISOString(),
     updatedAt: campaign.updatedAt.toISOString(),
     metrics,
@@ -447,14 +467,12 @@ export async function getCampaignDetail(
 export async function createCampaign(
   input: CreateCampaignInput
 ): Promise<CampaignListItemDto> {
-  const hasBothFiles = Boolean(input.csvFileName && input.icpFileName);
-
   const created = await prisma.campaign.create({
     data: {
       name: input.name,
       segmentDescription: input.segmentDescription?.trim() || null,
       batchSize: input.batchSize,
-      status: hasBothFiles ? "READY" : "DRAFT",
+      status: "DRAFT",
       csvFileName: input.csvFileName ?? null,
       csvFileSize: input.csvFileSize ?? null,
       csvRowCount: input.csvRowCount ?? 0,
