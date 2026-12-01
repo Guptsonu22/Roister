@@ -40,7 +40,12 @@ export async function extractIcpFromPdfBuffer(
   }
 
   try {
-    const parsed = await pdfParse(buffer);
+    // pdf-parse / pdf.js v1.10 expects an unpooled buffer whose underlying ArrayBuffer matches byteOffset 0
+    const standaloneBuffer =
+      buffer.byteOffset === 0 && buffer.byteLength === buffer.buffer.byteLength
+        ? buffer
+        : Buffer.from(Uint8Array.from(buffer).buffer);
+    const parsed = await pdfParse(standaloneBuffer);
     const cleanedText = normalizeExtractedPdfText(parsed.text ?? "");
     const alnumCount = cleanedText.replace(/[^a-zA-Z0-9]/g, "").length;
     const words = cleanedText

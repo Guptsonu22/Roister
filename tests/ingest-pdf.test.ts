@@ -3,11 +3,12 @@ import { streamCsvFileInChunks } from "@/lib/csv/browser-stream-chunker";
 import { streamParseCsvInBatches } from "@/lib/csv/ingest";
 import { extractIcpFromPdfBuffer } from "@/lib/pdf/extract-icp";
 
-function buildMinimalTextPdf(text: string): Buffer {
+function buildMinimalTextPdf(text: string, docSeed = "01"): Buffer {
   const escaped = text.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
   const streamContent = text
     ? `BT\n/F1 12 Tf\n72 720 Td\n(${escaped}) Tj\nET`
     : "";
+  const idHex = Buffer.from(docSeed.padEnd(16, "0").slice(0, 16), "utf8").toString("hex");
   const objects = [
     "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
     "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
@@ -27,7 +28,7 @@ function buildMinimalTextPdf(text: string): Buffer {
   for (const off of offsets) {
     pdf += `${String(off).padStart(10, "0")} 00000 n \n`;
   }
-  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /ID [<${idHex}><${idHex}>] >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
   return Buffer.from(pdf, "utf8");
 }
 
@@ -144,7 +145,7 @@ describe("ICP PDF Extraction", () => {
   });
 
   it("handles empty/scanned image-only PDF buffers gracefully", async () => {
-    const emptyTextPdf = buildMinimalTextPdf("");
+    const emptyTextPdf = buildMinimalTextPdf("", "empty-doc");
     const res = await extractIcpFromPdfBuffer(emptyTextPdf);
     expect(res.status).toBe("SCANNED_OR_EMPTY");
     expect(res.errorCode).toBe("SCANNED_OR_IMAGE_PDF");
@@ -175,7 +176,8 @@ describe("ICP PDF Extraction", () => {
 
   it("extracts readable text cleanly from valid PDF documents", async () => {
     const buffer = buildMinimalTextPdf(
-      "Market Research & Consulting Firms and B2B SaaS (51-200 employees). Target Roles: Chief Marketing Officer, VP Sales, CTO."
+      "Market Research & Consulting Firms and B2B SaaS (51-200 employees). Target Roles: Chief Marketing Officer, VP Sales, CTO.",
+      "text-doc"
     );
     const res = await extractIcpFromPdfBuffer(buffer);
     expect(res.errorMessage).toBeNull();
