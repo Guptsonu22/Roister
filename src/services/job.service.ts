@@ -297,8 +297,7 @@ export async function controlCampaignJob(
       throw new ConflictError(`Cannot pause a ${existing.status.toLowerCase()} job.`);
     }
 
-    const noActiveWorker =
-      !existing.activeBatchLock || stale || !getWorkersMap().has(existing.id);
+    const noActiveWorker = !existing.activeBatchLock || stale;
 
     const updated = await prisma.$transaction(async (tx) => {
       if (noActiveWorker) {
@@ -342,8 +341,7 @@ export async function controlCampaignJob(
       metrics.companyErrorCount === 0 &&
       metrics.titleErrorCount === 0;
 
-    const noActiveWorker =
-      !existing.activeBatchLock || stale || !getWorkersMap().has(existing.id);
+    const noActiveWorker = !existing.activeBatchLock || stale;
 
     const updated = await prisma.$transaction(async (tx) => {
       if (noActiveWorker) {
@@ -425,7 +423,7 @@ export async function controlCampaignJob(
       });
     });
 
-    if (control.background !== false) {
+    if (control.background !== false && !process.env.VERCEL) {
       kickBackgroundRunner(updated.id, aiClientOverride);
     }
 

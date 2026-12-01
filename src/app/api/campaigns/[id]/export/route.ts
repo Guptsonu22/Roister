@@ -6,6 +6,8 @@ type RouteContext = {
   params: Promise<{ id: string }>;
 };
 
+export const maxDuration = 60;
+
 export async function GET(
   _request: NextRequest,
   context: RouteContext

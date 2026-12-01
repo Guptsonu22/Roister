@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { parse } from "csv-parse/sync";
 import { describe, expect, it } from "vitest";
 import {
@@ -92,15 +90,16 @@ describe("Column Mapper & Domain/Employee Helpers", () => {
     expect(parseExactEmployeeCount("201-500")).toBeNull();
   });
 
-  it("correctly preprocesses the downloaded assignment sample CSV if present", () => {
-    const samplePath = path.resolve(
-      "C:/Users/Sonu/.gemini/antigravity/brain/8d9307b5-6e7a-49da-8c4c-9c7d0f9a0e0d/scratch/sample-leads.csv"
-    );
-    if (!fs.existsSync(samplePath)) {
-      return;
-    }
+  it("correctly preprocesses representative lead CSV fixtures with drops and deduplication", () => {
+    const raw = [
+      "First Name,Last Name,Email,Title,Company Name,Company Website,Industry,Company Headcount",
+      "Jane,Doe,jane@acme.com,VP Sales,Acme Inc,https://acme.com,B2B SaaS,120",
+      "Blank,User,,CTO,Northwind LLC,https://northwind.io,Software,80",
+      "Malformed,User,not-an-email,CMO,Example Ltd.,https://example.com,Consulting,60",
+      "Duplicate,Case,JANE@ACME.COM,Director of Sales,Acme Inc,https://acme.com,B2B SaaS,120",
+      "Alex,Rivera,alex@northwind.io,VP Engineering,Northwind LLC,https://northwind.io,Software,80",
+    ].join("\n");
 
-    const raw = fs.readFileSync(samplePath, "utf8");
     const records = parse(raw, {
       bom: true,
       columns: true,
@@ -129,10 +128,10 @@ describe("Column Mapper & Domain/Employee Helpers", () => {
       else if (outcome.preprocessingStatus === "VALID") counts.valid++;
     }
 
-    expect(counts.total).toBe(337);
-    expect(counts.blank).toBe(114);
-    expect(counts.malformed).toBe(6);
-    expect(counts.duplicate).toBe(7);
-    expect(counts.valid).toBe(210);
+    expect(counts.total).toBe(5);
+    expect(counts.blank).toBe(1);
+    expect(counts.malformed).toBe(1);
+    expect(counts.duplicate).toBe(1);
+    expect(counts.valid).toBe(2);
   });
 });

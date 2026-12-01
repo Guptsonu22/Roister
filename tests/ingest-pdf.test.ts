@@ -1,9 +1,35 @@
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { streamCsvFileInChunks } from "@/lib/csv/browser-stream-chunker";
 import { streamParseCsvInBatches } from "@/lib/csv/ingest";
 import { extractIcpFromPdfBuffer } from "@/lib/pdf/extract-icp";
+
+function buildMinimalTextPdf(text: string): Buffer {
+  const escaped = text.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+  const streamContent = text
+    ? `BT\n/F1 12 Tf\n72 720 Td\n(${escaped}) Tj\nET`
+    : "";
+  const objects = [
+    "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+    "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+    "3 0 obj\n<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 4 0 R >> >> /MediaBox [0 0 612 792] /Contents 5 0 R >>\nendobj\n",
+    "4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n",
+    `5 0 obj\n<< /Length ${Buffer.byteLength(streamContent, "utf8")} >>\nstream\n${streamContent}\nendstream\nendobj\n`,
+  ];
+
+  let pdf = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(pdf, "utf8"));
+    pdf += obj;
+  }
+  const xrefOffset = Buffer.byteLength(pdf, "utf8");
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) {
+    pdf += `${String(off).padStart(10, "0")} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  return Buffer.from(pdf, "utf8");
+}
 
 describe("Streaming CSV Ingestion & Error Resilience", () => {
   it("records malformed rows without halting valid rows", async () => {
@@ -117,29 +143,46 @@ describe("ICP PDF Extraction", () => {
     expect(res.errorCode).toBe("INVALID_PDF_SIGNATURE");
   });
 
-  it("handles minimal empty/image-only PDF buffers gracefully", async () => {
-    const emptyPdf = Buffer.from(
-      "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
-    );
-    const res = await extractIcpFromPdfBuffer(emptyPdf);
-    expect(["SCANNED_OR_EMPTY", "FAILED"]).toContain(res.status);
+  it("handles empty/scanned image-only PDF buffers gracefully", async () => {
+    const emptyTextPdf = buildMinimalTextPdf("");
+    const res = await extractIcpFromPdfBuffer(emptyTextPdf);
+    expect(res.status).toBe("SCANNED_OR_EMPTY");
+    expect(res.errorCode).toBe("SCANNED_OR_IMAGE_PDF");
     expect(res.errorMessage).toBeTruthy();
   });
 
-  it("extracts readable text from the downloaded sample ICP PDF if present", async () => {
-    const samplePdfPath = path.resolve(
-      "C:/Users/Sonu/.gemini/antigravity/brain/8d9307b5-6e7a-49da-8c4c-9c7d0f9a0e0d/scratch/sample-icp.pdf"
-    );
-    if (!fs.existsSync(samplePdfPath)) {
-      return;
-    }
+  it("handles empty CSV input safely with zero valid rows", async () => {
+    let rowCount = 0;
+    const summaryEmpty = await streamParseCsvInBatches("", {
+      batchSize: 10,
+      onBatch: async (b) => {
+        rowCount += b.rows.length;
+      },
+    });
+    expect(summaryEmpty.totalRows).toBe(0);
+    expect(rowCount).toBe(0);
 
-    const buffer = fs.readFileSync(samplePdfPath);
+    const summaryHeadersOnly = await streamParseCsvInBatches("First Name,Email\n", {
+      batchSize: 10,
+      onBatch: async (b) => {
+        rowCount += b.rows.length;
+      },
+    });
+    expect(summaryHeadersOnly.headers).toEqual(["First Name", "Email"]);
+    expect(summaryHeadersOnly.totalRows).toBe(0);
+    expect(rowCount).toBe(0);
+  });
+
+  it("extracts readable text cleanly from valid PDF documents", async () => {
+    const buffer = buildMinimalTextPdf(
+      "Market Research & Consulting Firms and B2B SaaS (51-200 employees). Target Roles: Chief Marketing Officer, VP Sales, CTO."
+    );
     const res = await extractIcpFromPdfBuffer(buffer);
+    expect(res.errorMessage).toBeNull();
     expect(res.status).toBe("EXTRACTED");
     expect(res.rawText).toContain("Market Research & Consulting Firms");
     expect(res.rawText).toContain("Chief Marketing Officer");
-    expect(res.summary?.numPages).toBe(2);
-    expect((res.summary?.wordCount ?? 0) > 100).toBe(true);
+    expect(res.summary?.numPages).toBe(1);
+    expect((res.summary?.wordCount ?? 0) >= 15).toBe(true);
   });
 });

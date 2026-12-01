@@ -13,6 +13,8 @@ type RouteContext = {
   params: Promise<{ id: string }>;
 };
 
+export const maxDuration = 60;
+
 export const POST = withApiHandler(
   async (request: NextRequest, context: RouteContext) => {
     const { id } = await context.params;
