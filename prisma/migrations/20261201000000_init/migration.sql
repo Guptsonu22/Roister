@@ -1,4 +1,4 @@
-﻿-- CreateSchema
+-- CreateSchema
 CREATE SCHEMA IF NOT EXISTS "public";
 
 -- CreateEnum
@@ -51,6 +51,7 @@ CREATE TABLE "campaign_prompts" (
     "campaignId" TEXT NOT NULL,
     "type" "PromptType" NOT NULL,
     "promptText" TEXT NOT NULL,
+    "generatedPromptText" TEXT NOT NULL,
     "isCustom" BOOLEAN NOT NULL DEFAULT false,
     "version" INTEGER NOT NULL DEFAULT 1,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
