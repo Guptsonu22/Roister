@@ -1,0 +1,358 @@
+"use client";
+
+import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  ActivityIcon,
+  AlertCircleIcon,
+  ArrowRightIcon,
+  CheckCircle2Icon,
+  FolderKanbanIcon,
+  Loader2Icon,
+  PlusIcon,
+  RefreshCwIcon,
+  UsersIcon,
+} from "lucide-react";
+import { apiFetch } from "@/lib/api-client";
+import { formatDate, formatDateTime, formatNumber } from "@/lib/format";
+import type { DashboardSummaryDto } from "@/types/campaign";
+import { StatusBadge } from "@/components/campaigns/status-badge";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+
+function DashboardSkeleton() {
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Skeleton className="h-28 w-full rounded-xl" />
+        <Skeleton className="h-28 w-full rounded-xl" />
+        <Skeleton className="h-28 w-full rounded-xl" />
+        <Skeleton className="h-28 w-full rounded-xl" />
+      </div>
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Skeleton className="h-80 w-full rounded-xl lg:col-span-2" />
+        <Skeleton className="h-80 w-full rounded-xl" />
+      </div>
+    </div>
+  );
+}
+
+export function DashboardClient() {
+  const [data, setData] = useState<DashboardSummaryDto | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadDashboard = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const summary = await apiFetch<DashboardSummaryDto>("/api/dashboard", {
+        cache: "no-store",
+      });
+      setData(summary);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to load dashboard metrics."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadDashboard();
+  }, [loadDashboard]);
+
+  if (loading) {
+    return <DashboardSkeleton />;
+  }
+
+  if (error || !data) {
+    return (
+      <Alert variant="destructive">
+        <AlertCircleIcon />
+        <AlertTitle>Unable to load dashboard</AlertTitle>
+        <AlertDescription className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <span>
+            {error ??
+              "Check your PostgreSQL connection in Settings and try again."}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void loadDashboard()}
+            >
+              <RefreshCwIcon data-icon="inline-start" />
+              Retry
+            </Button>
+            <Button variant="outline" size="sm" asChild>
+              <Link href="/settings">View System Status</Link>
+            </Button>
+          </div>
+        </AlertDescription>
+      </Alert>
+    );
+  }
+
+  const { stats, recentCampaigns, activity } = data;
+  const qualificationRate =
+    stats.totalImportedLeads > 0
+      ? ((stats.totalQualifiedLeads / stats.totalImportedLeads) * 100).toFixed(
+          1
+        )
+      : "0.0";
+
+  return (
+    <div className="flex flex-col gap-6">
+      {/* KPI cards */}
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Total Campaigns</CardDescription>
+            <CardTitle className="text-2xl font-semibold tabular-nums">
+              {formatNumber(stats.totalCampaigns)}
+            </CardTitle>
+            <CardAction>
+              <FolderKanbanIcon className="size-4 text-muted-foreground" />
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xs text-muted-foreground">
+              Active and archived qualification lists
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Total Imported Leads</CardDescription>
+            <CardTitle className="text-2xl font-semibold tabular-nums">
+              {formatNumber(stats.totalImportedLeads)}
+            </CardTitle>
+            <CardAction>
+              <UsersIcon className="size-4 text-muted-foreground" />
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xs text-muted-foreground">
+              Total prospect rows across uploaded CSVs
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Total Qualified Leads</CardDescription>
+            <CardTitle className="text-2xl font-semibold tabular-nums">
+              {formatNumber(stats.totalQualifiedLeads)}
+            </CardTitle>
+            <CardAction>
+              <CheckCircle2Icon className="size-4 text-muted-foreground" />
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {qualificationRate}% overall qualification yield
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription>Processing Campaigns</CardDescription>
+            <CardTitle className="text-2xl font-semibold tabular-nums">
+              {formatNumber(stats.processingCampaigns)}
+            </CardTitle>
+            <CardAction>
+              <Loader2Icon className="size-4 text-muted-foreground" />
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xs text-muted-foreground">
+              Currently executing qualification batches
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Recent Campaigns + Activity Overview */}
+      <div className="grid gap-6 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader>
+            <CardTitle>Recent Campaigns</CardTitle>
+            <CardDescription>
+              Latest lead qualification campaigns sorted by creation date.
+            </CardDescription>
+            <CardAction>
+              <Button variant="outline" size="sm" asChild>
+                <Link href="/campaigns">
+                  View All
+                  <ArrowRightIcon data-icon="inline-end" />
+                </Link>
+              </Button>
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            {recentCampaigns.length === 0 ? (
+              <Empty className="border border-dashed py-10">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <FolderKanbanIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>No campaigns yet</EmptyTitle>
+                  <EmptyDescription>
+                    Create your first campaign by uploading a leads CSV and an
+                    Ideal Customer Profile (ICP) PDF.
+                  </EmptyDescription>
+                </EmptyHeader>
+                <EmptyContent>
+                  <Button asChild>
+                    <Link href="/campaigns/new">
+                      <PlusIcon data-icon="inline-start" />
+                      Create Campaign
+                    </Link>
+                  </Button>
+                </EmptyContent>
+              </Empty>
+            ) : (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Campaign</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Imported</TableHead>
+                      <TableHead className="text-right">Qualified</TableHead>
+                      <TableHead>Created</TableHead>
+                      <TableHead className="text-right">Action</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {recentCampaigns.map((campaign) => (
+                      <TableRow key={campaign.id}>
+                        <TableCell className="max-w-[220px]">
+                          <Link
+                            href={`/campaigns/${campaign.id}`}
+                            className="block truncate font-medium hover:underline"
+                          >
+                            {campaign.name}
+                          </Link>
+                          {campaign.csvFileName && (
+                            <span className="block truncate font-mono text-xs text-muted-foreground">
+                              {campaign.csvFileName}
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <StatusBadge status={campaign.status} />
+                        </TableCell>
+                        <TableCell className="text-right font-mono tabular-nums">
+                          {formatNumber(campaign.importedLeadCount)}
+                        </TableCell>
+                        <TableCell className="text-right font-mono tabular-nums">
+                          {formatNumber(campaign.qualifiedLeadCount)}
+                        </TableCell>
+                        <TableCell className="text-muted-foreground whitespace-nowrap">
+                          {formatDate(campaign.createdAt)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          <Button variant="ghost" size="sm" asChild>
+                            <Link href={`/campaigns/${campaign.id}`}>Open</Link>
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Activity Overview</CardTitle>
+            <CardDescription>
+              Recent campaign creations and batch job events.
+            </CardDescription>
+            <CardAction>
+              <ActivityIcon className="size-4 text-muted-foreground" />
+            </CardAction>
+          </CardHeader>
+          <CardContent>
+            {activity.length === 0 ? (
+              <Empty className="border border-dashed py-10">
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <ActivityIcon />
+                  </EmptyMedia>
+                  <EmptyTitle>No activity recorded</EmptyTitle>
+                  <EmptyDescription>
+                    Campaign milestones and batch job updates will appear here
+                    automatically.
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : (
+              <div className="flex flex-col gap-4">
+                {activity.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex flex-col gap-1.5 border-b border-border pb-3 last:border-b-0 last:pb-0"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <Link
+                        href={`/campaigns/${item.campaignId}`}
+                        className="truncate text-sm font-medium hover:underline"
+                      >
+                        {item.campaignName}
+                      </Link>
+                      <StatusBadge status={item.status} />
+                    </div>
+                    <p className="text-xs font-medium text-foreground">
+                      {item.title}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {item.description}
+                    </p>
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {formatDateTime(item.timestamp)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </div>
+  );
+}
