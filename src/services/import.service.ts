@@ -250,7 +250,7 @@ export async function ingestCsvChunkForCampaign(
           csvFileSize: input.csvFileSize,
         },
       });
-    });
+    }, { timeout: 30_000 });
   }
 
   await streamParseCsvInBatches(input.csvChunk, {
@@ -260,8 +260,9 @@ export async function ingestCsvChunkForCampaign(
       if (batch.headers.length > 0 && detectedHeaders.length === 0) {
         detectedHeaders = batch.headers;
       }
-      const res = await prisma.$transaction((tx) =>
-        persistParsedBatch(tx, campaignId, batch)
+      const res = await prisma.$transaction(
+        (tx) => persistParsedBatch(tx, campaignId, batch),
+        { timeout: 30_000 }
       );
       chunkRowsProcessed += res.insertedRows;
       chunkParseErrors += res.errorCount;
@@ -352,7 +353,7 @@ export async function ingestCsvMultipartStreamForCampaign(
         csvFileSize: file.size,
       },
     });
-  });
+  }, { timeout: 30_000 });
 
   const nodeReadable = Readable.fromWeb(
     file.stream() as unknown as import("node:stream/web").ReadableStream<Uint8Array>
@@ -370,8 +371,9 @@ export async function ingestCsvMultipartStreamForCampaign(
         if (batch.headers.length > 0 && headers.length === 0) {
           headers = batch.headers;
         }
-        const res = await prisma.$transaction((tx) =>
-          persistParsedBatch(tx, campaignId, batch)
+        const res = await prisma.$transaction(
+          (tx) => persistParsedBatch(tx, campaignId, batch),
+          { timeout: 30_000 }
         );
         chunkRowsProcessed += res.insertedRows;
         chunkParseErrors += res.errorCount;
@@ -464,7 +466,7 @@ export async function extractAndSaveIcpPdfForCampaign(
             : existing.status,
       },
     });
-  });
+  }, { timeout: 30_000 });
 
   return {
     campaignId,

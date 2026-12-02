@@ -212,20 +212,15 @@ export async function startCampaignJob(
   );
   const now = new Date();
 
-  const job = await prisma.$transaction(async (tx) => {
-    if (effectiveBatchSize !== campaign.batchSize) {
-      await tx.campaign.update({
-        where: { id: campaignId },
-        data: { batchSize: effectiveBatchSize, status: "PROCESSING" },
-      });
-    } else {
-      await tx.campaign.update({
-        where: { id: campaignId },
-        data: { status: "PROCESSING" },
-      });
-    }
-
-    return tx.processingJob.create({
+  const [, job] = await prisma.$transaction([
+    prisma.campaign.update({
+      where: { id: campaignId },
+      data:
+        effectiveBatchSize !== campaign.batchSize
+          ? { batchSize: effectiveBatchSize, status: "PROCESSING" }
+          : { status: "PROCESSING" },
+    }),
+    prisma.processingJob.create({
       data: {
         campaignId,
         status: "RUNNING",
@@ -245,8 +240,8 @@ export async function startCampaignJob(
         heartbeatAt: now,
         startedAt: now,
       },
-    });
-  });
+    }),
+  ]);
 
   if (options.background !== false && !process.env.VERCEL) {
     kickBackgroundRunner(job.id, aiClientOverride);
@@ -299,27 +294,28 @@ export async function controlCampaignJob(
 
     const noActiveWorker = !existing.activeBatchLock || stale;
 
-    const updated = await prisma.$transaction(async (tx) => {
-      if (noActiveWorker) {
-        await tx.campaign.update({
-          where: { id: campaignId },
-          data: { status: "PAUSED" },
-        });
-      }
-      return tx.processingJob.update({
-        where: { id: jobId },
-        data: {
-          pauseRequested: true,
-          ...(noActiveWorker
-            ? {
+    const updated = noActiveWorker
+      ? (
+          await prisma.$transaction([
+            prisma.campaign.update({
+              where: { id: campaignId },
+              data: { status: "PAUSED" },
+            }),
+            prisma.processingJob.update({
+              where: { id: jobId },
+              data: {
+                pauseRequested: true,
                 status: "PAUSED",
                 activeBatchLock: null,
                 lockedAt: null,
-              }
-            : {}),
-        },
-      });
-    });
+              },
+            }),
+          ])
+        )[1]
+      : await prisma.processingJob.update({
+          where: { id: jobId },
+          data: { pauseRequested: true },
+        });
 
     const metrics = await computeCampaignMetrics(campaignId, campaign.csvRowCount);
     return { job: enrichProcessingJobDto(updated, metrics), metrics };
@@ -343,29 +339,33 @@ export async function controlCampaignJob(
 
     const noActiveWorker = !existing.activeBatchLock || stale;
 
-    const updated = await prisma.$transaction(async (tx) => {
-      if (noActiveWorker) {
-        await tx.campaign.update({
-          where: { id: campaignId },
-          data: { status: allFinished ? "COMPLETED" : "READY" },
-        });
-      }
-      return tx.processingJob.update({
-        where: { id: jobId },
-        data: {
-          cancelRequested: true,
-          pauseRequested: false,
-          ...(noActiveWorker
-            ? {
+    const updated = noActiveWorker
+      ? (
+          await prisma.$transaction([
+            prisma.campaign.update({
+              where: { id: campaignId },
+              data: { status: allFinished ? "COMPLETED" : "READY" },
+            }),
+            prisma.processingJob.update({
+              where: { id: jobId },
+              data: {
+                cancelRequested: true,
+                pauseRequested: false,
                 status: "CANCELLED",
                 completedAt: now,
                 activeBatchLock: null,
                 lockedAt: null,
-              }
-            : {}),
-        },
-      });
-    });
+              },
+            }),
+          ])
+        )[1]
+      : await prisma.processingJob.update({
+          where: { id: jobId },
+          data: {
+            cancelRequested: true,
+            pauseRequested: false,
+          },
+        });
 
     return { job: enrichProcessingJobDto(updated, metrics), metrics };
   }
@@ -396,13 +396,12 @@ export async function controlCampaignJob(
         ? control.retryErrors
         : existing.retryErrors;
 
-    const updated = await prisma.$transaction(async (tx) => {
-      await tx.campaign.update({
+    const [, updated] = await prisma.$transaction([
+      prisma.campaign.update({
         where: { id: campaignId },
         data: { status: "PROCESSING", batchSize: nextBatchSize },
-      });
-
-      return tx.processingJob.update({
+      }),
+      prisma.processingJob.update({
         where: { id: jobId },
         data: {
           status: "RUNNING",
@@ -420,8 +419,8 @@ export async function controlCampaignJob(
           stageCompletedBatches: 0,
           stageProcessedLeads: 0,
         },
-      });
-    });
+      }),
+    ]);
 
     if (control.background !== false && !process.env.VERCEL) {
       kickBackgroundRunner(updated.id, aiClientOverride);
@@ -489,14 +488,14 @@ export async function processNextJobBatch(
       const nextStatus: JobStatus = jobSnapshot.cancelRequested
         ? "CANCELLED"
         : "PAUSED";
-      const updated = await prisma.$transaction(async (tx) => {
-        await tx.campaign.update({
+      const [, updated] = await prisma.$transaction([
+        prisma.campaign.update({
           where: { id: jobSnapshot.campaignId },
           data: {
             status: jobSnapshot.cancelRequested ? "READY" : "PAUSED",
           },
-        });
-        return tx.processingJob.update({
+        }),
+        prisma.processingJob.update({
           where: { id: jobId },
           data: {
             status: nextStatus,
@@ -504,8 +503,8 @@ export async function processNextJobBatch(
             activeBatchLock: null,
             lockedAt: null,
           },
-        });
-      });
+        }),
+      ]);
       return {
         executed: false,
         continueLoop: false,
@@ -652,12 +651,12 @@ export async function processNextJobBatch(
             : "READY"
           : "COMPLETED";
 
-      const completedJob = await prisma.$transaction(async (tx) => {
-        await tx.campaign.update({
+      const [, completedJob] = await prisma.$transaction([
+        prisma.campaign.update({
           where: { id: campaign.id },
           data: { status: finalCampaignStatus },
-        });
-        return tx.processingJob.update({
+        }),
+        prisma.processingJob.update({
           where: { id: jobId },
           data: {
             status: finalJobStatus,
@@ -673,8 +672,8 @@ export async function processNextJobBatch(
                 ? `Completed with ${metrics.companyErrorCount + metrics.titleErrorCount} failed lead(s) requiring retry.`
                 : null,
           },
-        });
-      });
+        }),
+      ]);
 
       return {
         executed: false,
@@ -858,13 +857,12 @@ export async function processNextJobBatch(
       ? 0
       : jobSnapshot.stageProcessedLeads;
 
-    const updatedJob = await prisma.$transaction(async (tx) => {
-      await tx.campaign.update({
+    const [, updatedJob] = await prisma.$transaction([
+      prisma.campaign.update({
         where: { id: campaign.id },
         data: { status: nextCampaignStatus },
-      });
-
-      return tx.processingJob.update({
+      }),
+      prisma.processingJob.update({
         where: { id: jobId },
         data: {
           status: nextStatus,
@@ -881,8 +879,8 @@ export async function processNextJobBatch(
           activeBatchLock: null,
           lockedAt: null,
         },
-      });
-    });
+      }),
+    ]);
 
     return {
       executed: stepProcessed > 0,
@@ -898,8 +896,8 @@ export async function processNextJobBatch(
     const message =
       err instanceof Error ? err.message : "Background job batch failed.";
     await prisma
-      .$transaction(async (tx) => {
-        await tx.processingJob.updateMany({
+      .$transaction([
+        prisma.processingJob.updateMany({
           where: { id: jobId, activeBatchLock: lockToken },
           data: {
             status: "FAILED",
@@ -908,12 +906,12 @@ export async function processNextJobBatch(
             lockedAt: null,
             heartbeatAt: new Date(),
           },
-        });
-        await tx.campaign.update({
+        }),
+        prisma.campaign.update({
           where: { id: jobSnapshot.campaignId },
           data: { status: "FAILED" },
-        });
-      })
+        }),
+      ])
       .catch(() => {});
     throw err;
   } finally {

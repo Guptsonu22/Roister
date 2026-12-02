@@ -287,7 +287,7 @@ export async function generatePromptsForCampaign(
         },
       });
     }
-  });
+  }, { timeout: 30_000 });
 
   return getCampaignPrompts(campaignId);
 }

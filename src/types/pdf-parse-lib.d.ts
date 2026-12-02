@@ -8,6 +8,6 @@ declare module "pdf-parse/lib/pdf-parse.js" {
     version: string;
   }
 
-  function pdfParse(dataBuffer: Buffer): Promise<PdfParseData>;
+  function pdfParse(dataBuffer: Buffer | Uint8Array): Promise<PdfParseData>;
   export = pdfParse;
 }

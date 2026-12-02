@@ -2,6 +2,7 @@ import { Prisma } from "@prisma/client";
 import { unstable_rethrow } from "next/navigation";
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { AiClientError } from "@/lib/ai/client";
 import { AppError } from "@/lib/errors";
 
 export interface ApiSuccessBody<T> {
@@ -112,6 +113,27 @@ export function apiError(error: unknown): NextResponse<ApiErrorBody> {
         },
       },
       { status: 503 }
+    );
+  }
+
+  if (error instanceof AiClientError) {
+    const status =
+      error.code === "AI_MISSING_CREDENTIALS"
+        ? 503
+        : error.statusCode === 429
+          ? 429
+          : error.statusCode && error.statusCode >= 400
+            ? error.statusCode
+            : 502;
+    return NextResponse.json(
+      {
+        ok: false,
+        error: {
+          code: error.code,
+          message: error.message,
+        },
+      },
+      { status }
     );
   }
 
