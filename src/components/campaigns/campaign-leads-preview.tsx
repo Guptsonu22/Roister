@@ -485,16 +485,16 @@ export function CampaignLeadsPreview({
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Person Name</TableHead>
-                  <TableHead>Job Title</TableHead>
-                  <TableHead>Company Name</TableHead>
-                  <TableHead>Email</TableHead>
-                  <TableHead>Industry</TableHead>
-                  <TableHead className="text-right">Employees</TableHead>
-                  <TableHead>Company Fit</TableHead>
-                  <TableHead>Title Fit</TableHead>
-                  <TableHead>Qualification</TableHead>
-                  <TableHead className="text-right">Details</TableHead>
+                  <TableHead className="px-2.5">Person</TableHead>
+                  <TableHead className="px-2.5">Title</TableHead>
+                  <TableHead className="px-2.5">Company</TableHead>
+                  <TableHead className="px-2.5">Email</TableHead>
+                  <TableHead className="hidden px-2.5 xl:table-cell">Industry</TableHead>
+                  <TableHead className="px-2.5 text-right">Size</TableHead>
+                  <TableHead className="px-2.5">Co. Fit</TableHead>
+                  <TableHead className="px-2.5">Title Fit</TableHead>
+                  <TableHead className="px-2.5">Status</TableHead>
+                  <TableHead className="px-2.5 text-right">View</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -523,7 +523,7 @@ export function CampaignLeadsPreview({
 
                   return (
                     <TableRow key={lead.id}>
-                      <TableCell className="max-w-[160px]">
+                      <TableCell className="max-w-[130px] px-2.5">
                         <div className="truncate font-medium">
                           {person.primary}
                         </div>
@@ -533,10 +533,10 @@ export function CampaignLeadsPreview({
                           </div>
                         )}
                       </TableCell>
-                      <TableCell className="max-w-[160px] truncate text-muted-foreground">
+                      <TableCell className="max-w-[130px] truncate px-2.5 text-muted-foreground">
                         {lead.jobTitle || "—"}
                       </TableCell>
-                      <TableCell className="max-w-[180px]">
+                      <TableCell className="max-w-[150px] px-2.5">
                         <div className="truncate font-medium">
                           {displayCompany}
                         </div>
@@ -546,16 +546,16 @@ export function CampaignLeadsPreview({
                             : lead.companyDomain || "—"}
                         </div>
                       </TableCell>
-                      <TableCell className="max-w-[190px] truncate font-mono text-xs">
+                      <TableCell className="max-w-[165px] truncate px-2.5 font-mono text-xs">
                         {lead.email || "—"}
                       </TableCell>
-                      <TableCell className="max-w-[140px] truncate text-xs text-muted-foreground">
+                      <TableCell className="hidden max-w-[120px] truncate px-2.5 text-xs text-muted-foreground xl:table-cell">
                         {lead.industry || "—"}
                       </TableCell>
-                      <TableCell className="text-right font-mono text-xs tabular-nums">
+                      <TableCell className="px-2.5 text-right font-mono text-xs tabular-nums">
                         {employeesDisplay}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="px-2.5">
                         {lead.preprocessingStatus === "VALID" ? (
                           <Badge variant={compMeta.variant}>
                             {compMeta.label}
@@ -566,7 +566,7 @@ export function CampaignLeadsPreview({
                           </span>
                         )}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="px-2.5">
                         {lead.preprocessingStatus === "VALID" ? (
                           <Badge variant={titleMeta.variant}>
                             {titleMeta.label}
@@ -577,8 +577,8 @@ export function CampaignLeadsPreview({
                           </span>
                         )}
                       </TableCell>
-                      <TableCell>{getQualificationStatusBadge(lead)}</TableCell>
-                      <TableCell className="text-right">
+                      <TableCell className="px-2.5">{getQualificationStatusBadge(lead)}</TableCell>
+                      <TableCell className="px-2.5 text-right">
                         <Button
                           variant="ghost"
                           size="icon-sm"

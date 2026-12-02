@@ -856,6 +856,10 @@ export async function processNextJobBatch(
     const prevStageProcessed = stageChanged
       ? 0
       : jobSnapshot.stageProcessedLeads;
+    const terminalProcessedNow = Math.max(
+      0,
+      metrics.remainingAfterPreprocessing - totalPendingRemaining
+    );
 
     const [, updatedJob] = await prisma.$transaction([
       prisma.campaign.update({
@@ -868,7 +872,7 @@ export async function processNextJobBatch(
           status: nextStatus,
           currentStage: finalStage,
           completedBatches: jobSnapshot.completedBatches + (stepProcessed > 0 ? 1 : 0),
-          processedLeads: jobSnapshot.processedLeads + stepProcessed,
+          processedLeads: terminalProcessedNow,
           failedLeads: errorCountNow,
           stageCompletedBatches: prevStageCompleted + (stepProcessed > 0 ? 1 : 0),
           stageProcessedLeads: prevStageProcessed + stepProcessed,

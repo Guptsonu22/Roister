@@ -100,15 +100,16 @@ Key composite indexes keep 10,000+ row queries fast (`< 3 ms`):
 - **Lifecycle Controls**: **Start**, **Pause** (stops dispatching remaining LLM sub-chunks while saving finished chunks cleanly), **Resume**, **Cancel**, **Retry Failed**, and **Recover Interrupted Job** (reclaims stale locks after `STALE_JOB_TIMEOUT_SECONDS`).
 - **Empirical ETA**: Calculated strictly once at least 2 batches (`>= 10` leads and `>= 2s` elapsed) have completed in the active stage.
 
-### Verified Scale Benchmarks (Local PostgreSQL + Production Build)
+### Verified Scale Benchmarks (Local PostgreSQL + Production HTTP Server)
 
-| Dataset Size | CSV Ingest + Preprocess | End-to-End Job Pipeline | Paginated Query (`page=2`) | Streamed CSV Export | Peak Memory (Heap / RSS) |
+| Dataset Size | CSV Ingest + Preprocess | End-to-End Job Pipeline | Paginated Query (`page=10`) | Streamed CSV Export | Process Memory (Heap / RSS) |
 | --- | --- | --- | --- | --- | --- |
-| **1,000 leads** | `403 ms` (`2,481 rows/s`) | `1,767 ms` (`10` batches) | `12 ms` | `44 ms` (`113 KB`) | `28 MB` / `120 MB` |
-| **5,000 leads** | `1,807 ms` (`2,767 rows/s`) | `5,522 ms` (`45` batches) | `14 ms` | `179 ms` (`571 KB`) | `49 MB` / `168 MB` |
-| **10,000 leads** | `4,269 ms` (`2,342 rows/s`) | `11,943 ms` (`88` batches) | `14 ms` | `406 ms` (`1.14 MB`) | `104 MB` / `251 MB` |
+| **100 leads** | `96 ms` | `674 ms` | `17 ms` | `27 ms` (`11.0 KB`) | `29 MB` / `112 MB` |
+| **1,000 leads** | `380 ms` | `1,911 ms` | `20 ms` | `64 ms` (`110.7 KB`) | `35 MB` / `128 MB` |
+| **5,000 leads** | `1,958 ms` | `8,988 ms` | `34 ms` | `563 ms` (`563.5 KB`) | `57 MB` / `182 MB` |
+| **10,000 leads** | `5,190 ms` | `17,405 ms` | `30 ms` | `779 ms` (`1.13 MB`) | `98 MB` / `253 MB` |
 
-*(Pipeline timings above measured using a mocked instant `StructuredAiClient` endpoint against PostgreSQL to isolate DB/app throughput; `EXPLAIN ANALYZE` on 10,000 leads confirmed `Index Scan` in `2.77 ms`.)*
+*(Pipeline timings above measured using a mocked instant `StructuredAiClient` endpoint over HTTP against PostgreSQL; `EXPLAIN ANALYZE` on 10,000 leads confirmed `Index Scan using "leads_campaignId_finalStatus_idx"` in `3.74 ms`.)*
 
 ---
 
@@ -147,7 +148,7 @@ Key composite indexes keep 10,000+ row queries fast (`< 3 ms`):
 
 ### Verification Scripts
 
-- `npm run test` — Run all Vitest unit tests (36 tests across 7 suites)
+- `npm run test` — Run all Vitest unit tests (37 tests across 7 suites)
 - `npm run typecheck` — Run `tsc --noEmit`
 - `npm run lint` — Run ESLint
 - `npm run build` — Build production Next.js bundle

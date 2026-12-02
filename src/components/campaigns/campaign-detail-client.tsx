@@ -417,7 +417,9 @@ export function CampaignDetailClient({
           <CardContent>
             <p className="text-xs text-muted-foreground">
               {latestJob
-                ? `Stage: ${latestJob.currentStage.replaceAll("_", " ")}`
+                ? latestJob.status === "COMPLETED"
+                  ? "Pipeline finished cleanly"
+                  : `Stage: ${latestJob.currentStage.replaceAll("_", " ")}`
                 : detail.importStatus === "COMPLETED"
                   ? "Preprocessed & ready for AI pipeline"
                   : "Awaiting CSV import"}
