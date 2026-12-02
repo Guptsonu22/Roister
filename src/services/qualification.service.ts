@@ -597,12 +597,20 @@ export async function runCompanyFitStep(
             temperature: 0.1,
           });
 
-          const returnedById = new Map(
-            aiRes.data.results.map((item) => [item.id, item])
-          );
+          const returnedById = new Map<string, (typeof aiRes.data.results)[number]>();
+          const returnedByNormalizedId = new Map<
+            string,
+            (typeof aiRes.data.results)[number]
+          >();
+          for (const item of aiRes.data.results) {
+            returnedById.set(item.id, item);
+            returnedByNormalizedId.set(item.id.trim().toLowerCase(), item);
+          }
 
           for (const company of companyBatch) {
-            const match = returnedById.get(company.id);
+            const match =
+              returnedById.get(company.id) ??
+              returnedByNormalizedId.get(company.id.trim().toLowerCase());
             if (!match) {
               verdictByKey.set(company.id, {
                 status: "ERROR",
@@ -648,6 +656,7 @@ export async function runCompanyFitStep(
 
   const persistRows: CompanyFitPersistRow[] = [];
   const errorLogRows: Prisma.ProcessingErrorCreateManyInput[] = [];
+  let stoppedAtSkippedLead = false;
 
   for (const lead of leadsToProcess) {
     const companyKey = leadCompanyKeys.get(lead.id)!;
@@ -655,10 +664,11 @@ export async function runCompanyFitStep(
 
     // If paused/cancelled mid-batch before starting this company's chunk, leave untouched for clean resume
     if (!verdict) {
+      stoppedAtSkippedLead = true;
       continue;
     }
 
-    if (lead.rowNumber > maxProcessedRowNumber) {
+    if (!stoppedAtSkippedLead && lead.rowNumber > maxProcessedRowNumber) {
       maxProcessedRowNumber = lead.rowNumber;
     }
 
@@ -949,12 +959,20 @@ export async function runTitleFitStep(
             temperature: 0.1,
           });
 
-          const returnedById = new Map(
-            aiRes.data.results.map((item) => [item.id, item])
-          );
+          const returnedById = new Map<string, (typeof aiRes.data.results)[number]>();
+          const returnedByNormalizedId = new Map<
+            string,
+            (typeof aiRes.data.results)[number]
+          >();
+          for (const item of aiRes.data.results) {
+            returnedById.set(item.id, item);
+            returnedByNormalizedId.set(item.id.trim().toLowerCase(), item);
+          }
 
           for (const titleItem of titleBatch) {
-            const match = returnedById.get(titleItem.id);
+            const match =
+              returnedById.get(titleItem.id) ??
+              returnedByNormalizedId.get(titleItem.id.trim().toLowerCase());
             if (!match) {
               verdictByTitleKey.set(titleItem.id, {
                 status: "ERROR",
@@ -1000,16 +1018,18 @@ export async function runTitleFitStep(
 
   const persistRows: TitleFitPersistRow[] = [];
   const errorLogRows: Prisma.ProcessingErrorCreateManyInput[] = [];
+  let stoppedAtSkippedLead = false;
 
   for (const lead of leadsToProcess) {
     const titleKey = leadTitleKeyMap.get(lead.id)!;
     const verdict = verdictByTitleKey.get(titleKey);
 
     if (!verdict) {
+      stoppedAtSkippedLead = true;
       continue;
     }
 
-    if (lead.rowNumber > maxProcessedRowNumber) {
+    if (!stoppedAtSkippedLead && lead.rowNumber > maxProcessedRowNumber) {
       maxProcessedRowNumber = lead.rowNumber;
     }
 

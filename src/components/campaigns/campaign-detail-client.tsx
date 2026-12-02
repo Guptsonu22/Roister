@@ -189,6 +189,8 @@ export function CampaignDetailClient({
               csvFileName: file.name,
               csvFileSize: file.size,
               csvChunk: chunk.csvChunk,
+              replace:
+                chunk.chunkIndex === 0 && detail.importStatus === "FAILED",
             }),
           });
           if (chunk.totalBytes > 0) {
@@ -527,7 +529,8 @@ export function CampaignDetailClient({
                     </div>
                   )}
 
-                  {detail.importStatus === "NOT_STARTED" && (
+                  {(detail.importStatus === "NOT_STARTED" ||
+                    detail.importStatus === "FAILED") && (
                     <div className="pt-1">
                       <Button
                         type="button"
@@ -541,7 +544,11 @@ export function CampaignDetailClient({
                         ) : (
                           <UploadCloudIcon data-icon="inline-start" />
                         )}
-                        {uploadingCsv ? "Uploading..." : "Upload Leads CSV"}
+                        {uploadingCsv
+                          ? "Uploading..."
+                          : detail.importStatus === "FAILED"
+                            ? "Retry Leads CSV Upload"
+                            : "Upload Leads CSV"}
                       </Button>
                       {uploadingCsv && (
                         <Progress

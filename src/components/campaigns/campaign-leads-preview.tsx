@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/dialog";
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyMedia,
@@ -231,6 +232,28 @@ export function CampaignLeadsPreview({
     }
     const meta = FINAL_STATUS_META[lead.finalStatus];
     return <Badge variant={meta.variant}>{meta.label}</Badge>;
+  }
+
+  const hasActiveFilters =
+    Boolean(debouncedSearch) ||
+    Boolean(debouncedIndustry) ||
+    finalStatusFilter !== defaultFinalStatus ||
+    statusFilter !== "ALL" ||
+    companyFitFilter !== "ALL" ||
+    titleFitFilter !== "ALL";
+
+  function clearFilters() {
+    setLoading(true);
+    setSearchInput("");
+    setDebouncedSearch("");
+    setIndustryInput("");
+    setDebouncedIndustry("");
+    setFinalStatusFilter(defaultFinalStatus);
+    setStatusFilter("ALL");
+    setCompanyFitFilter("ALL");
+    setTitleFitFilter("ALL");
+    setSortOrder("row_asc");
+    setPage(1);
   }
 
   return (
@@ -448,6 +471,13 @@ export function CampaignLeadsPreview({
               filters.
             </EmptyDescription>
           </EmptyHeader>
+          {hasActiveFilters && (
+            <EmptyContent>
+              <Button variant="outline" size="sm" onClick={clearFilters}>
+                Clear Filters
+              </Button>
+            </EmptyContent>
+          )}
         </Empty>
       ) : (
         <>
@@ -612,7 +642,7 @@ export function CampaignLeadsPreview({
           if (!open) setSelectedLead(null);
         }}
       >
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>
               Lead Detail &middot; Row #{selectedLead?.rowNumber}

@@ -132,17 +132,28 @@ describe("Name Cleaning Rules (Assignment PDF)", () => {
     expect(cleanPersonName("Sir Arthur Conan")).toBe("Arthur");
     expect(cleanPersonName("🚀 Alex Mercer")).toBe("Alex");
     expect(cleanPersonName("Jane ★")).toBe("Jane");
+    expect(cleanPersonName("Dr, Mary Ann")).toBe("Mary");
+    expect(cleanPersonName("Prof John™")).toBe("John");
+    expect(cleanPersonName("לימור")).toBe("לימור");
+    expect(cleanPersonName("Christian Ochoa Guillén")).toBe("Christian Ochoa Guillén");
   });
 });
 
 describe("Company Name Cleaning Rules (Assignment PDF)", () => {
-  it("matches all assignment company name examples", () => {
+  it("matches all assignment company name examples and edge cases", () => {
     expect(
       cleanCompanyName("Forceget Supply Chain Logistics - Powered by AI")
     ).toBe("Forceget Supply Chain Logistics");
     expect(cleanCompanyName("TFWW, Inc (TForce Worldwide)")).toBe(
       "TForce Worldwide"
     );
+    expect(cleanCompanyName("Golden Star Technology Inc (GST)")).toBe(
+      "Golden Star Technology"
+    );
+    expect(cleanCompanyName("ITS - Internet Travel Solutions")).toBe(
+      "ITS - Internet Travel Solutions"
+    );
+    expect(cleanCompanyName("Acme Pvt. Ltd.")).toBe("Acme");
     expect(cleanCompanyName("Acme Inc")).toBe("Acme");
     expect(cleanCompanyName("Northwind LLC")).toBe("Northwind");
     expect(cleanCompanyName("Example Ltd.")).toBe("Example");

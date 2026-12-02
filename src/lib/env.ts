@@ -26,7 +26,7 @@ export function getServerEnv(): ServerEnv {
     throw new Error("getServerEnv() must only be called on the server.");
   }
 
-  if (cachedEnv) {
+  if (cachedEnv && process.env.NODE_ENV !== "test") {
     return cachedEnv;
   }
 

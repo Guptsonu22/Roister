@@ -222,7 +222,7 @@ export function QualifiedLeadsPageClient({
                 </div>
               </CardHeader>
               <CardContent>
-                <p className="line-clamp-4 font-mono text-xs whitespace-pre-wrap text-muted-foreground">
+                <p className="max-h-48 overflow-y-auto font-mono text-xs whitespace-pre-wrap text-muted-foreground">
                   {companyPrompt.promptText}
                 </p>
               </CardContent>
@@ -239,7 +239,7 @@ export function QualifiedLeadsPageClient({
                 </div>
               </CardHeader>
               <CardContent>
-                <p className="line-clamp-4 font-mono text-xs whitespace-pre-wrap text-muted-foreground">
+                <p className="max-h-48 overflow-y-auto font-mono text-xs whitespace-pre-wrap text-muted-foreground">
                   {titlePrompt.promptText}
                 </p>
               </CardContent>

@@ -7,7 +7,10 @@ export const csvChunkUploadSchema = z.object({
   startRowNumber: z.coerce.number().int().min(1),
   csvFileName: z.string().trim().min(1).max(255),
   csvFileSize: z.coerce.number().int().min(1).max(250 * 1024 * 1024),
-  csvChunk: z.string().min(1),
+  csvChunk: z
+    .string()
+    .min(1)
+    .max(2_000_000, "CSV chunk exceeds 2 MB limit; split large files into smaller chunks."),
   replace: z.boolean().optional().default(false),
 });
 

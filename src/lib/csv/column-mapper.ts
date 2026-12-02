@@ -85,7 +85,16 @@ export function parseExactEmployeeCount(
 }
 
 const FIELD_ALIASES = {
-  email: ["email", "email_address", "work_email", "e_mail", "contact_email"],
+  email: [
+    "email",
+    "email_address",
+    "work_email",
+    "e_mail",
+    "contact_email",
+    "lead_email",
+    "primary_email",
+    "business_email",
+  ],
   firstName: ["first_name", "firstname", "given_name"],
   lastName: ["last_name", "lastname", "surname", "family_name"],
   fullName: ["full_name", "fullname", "name", "contact_name"],
@@ -128,6 +137,11 @@ const FIELD_ALIASES = {
   state: ["company_state", "state"],
   country: ["company_country", "country"],
 } as const;
+
+export function hasMappedEmailColumn(headers: string[]): boolean {
+  const emailAliases = new Set<string>(FIELD_ALIASES.email);
+  return headers.some((h) => emailAliases.has(normalizeHeaderKey(h)));
+}
 
 function pickFirst(
   normalizedRow: Map<string, string>,

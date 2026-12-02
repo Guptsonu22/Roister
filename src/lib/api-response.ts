@@ -138,7 +138,11 @@ export function apiError(error: unknown): NextResponse<ApiErrorBody> {
   }
 
   const message =
-    error instanceof Error ? error.message : "An unexpected error occurred.";
+    process.env.NODE_ENV === "production"
+      ? "An internal server error occurred."
+      : error instanceof Error
+        ? error.message
+        : "An unexpected error occurred.";
 
   console.error("[API Error]", error);
 

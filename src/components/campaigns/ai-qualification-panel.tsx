@@ -121,9 +121,14 @@ export function AiQualificationPanel({
     "COMPANY_FIT" | "TITLE_FIT" | "POST_FIT" | null
   >(null);
   const [jobMutating, setJobMutating] = useState(false);
-  const [selectedBatchSize, setSelectedBatchSize] = useState<string>(
-    String(initialBatchSize)
-  );
+  const [batchSizeOverride, setBatchSizeOverride] = useState<{
+    base: number;
+    value: string;
+  } | null>(null);
+  const selectedBatchSize =
+    batchSizeOverride?.base === initialBatchSize
+      ? batchSizeOverride.value
+      : String(initialBatchSize);
   const [lastBatchNote, setLastBatchNote] = useState<string | null>(null);
   const stopRequestedRef = useRef(false);
   const onProgressRef = useRef(onProgress);
@@ -441,7 +446,9 @@ export function AiQualificationPanel({
             <div className="flex flex-wrap items-center gap-2">
               <Select
                 value={selectedBatchSize}
-                onValueChange={setSelectedBatchSize}
+                onValueChange={(value) =>
+                  setBatchSizeOverride({ base: initialBatchSize, value })
+                }
                 disabled={jobMutating || isBgRunning}
               >
                 <SelectTrigger

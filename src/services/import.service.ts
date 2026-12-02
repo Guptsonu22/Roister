@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { BadRequestError, ConflictError, NotFoundError } from "@/lib/errors";
 import {
+  hasMappedEmailColumn,
   mapCsvRowToLeadFields,
   type MappedLeadFields,
 } from "@/lib/csv/column-mapper";
@@ -199,6 +200,28 @@ async function persistParsedBatch(
   };
 }
 
+async function failCsvImportWithError(
+  campaignId: string,
+  errorCode: string,
+  message: string
+): Promise<never> {
+  await prisma.$transaction([
+    prisma.campaign.update({
+      where: { id: campaignId },
+      data: { importStatus: "FAILED" },
+    }),
+    prisma.processingError.create({
+      data: {
+        campaignId,
+        stage: "IMPORT",
+        errorCode,
+        message,
+      },
+    }),
+  ]);
+  throw new BadRequestError(message);
+}
+
 export async function ingestCsvChunkForCampaign(
   campaignId: string,
   input: CsvChunkUploadInput
@@ -214,7 +237,8 @@ export async function ingestCsvChunkForCampaign(
 
   if (input.chunkIndex === 0) {
     const alreadyImported =
-      existing.importStatus === "COMPLETED" || existing._count.leads > 0;
+      existing.importStatus === "COMPLETED" ||
+      (existing._count.leads > 0 && existing.importStatus !== "FAILED");
     if (alreadyImported && !input.replace) {
       throw new ConflictError(
         "A CSV file has already been imported for this campaign. Create a new campaign or pass replace=true to re-import."
@@ -234,7 +258,7 @@ export async function ingestCsvChunkForCampaign(
 
   if (input.chunkIndex === 0) {
     await prisma.$transaction(async (tx) => {
-      if (input.replace) {
+      if (input.replace || existing.importStatus === "FAILED") {
         await tx.lead.deleteMany({ where: { campaignId } });
         await tx.processingError.deleteMany({
           where: { campaignId, stage: { in: ["IMPORT", "PREPROCESSING"] } },
@@ -260,6 +284,17 @@ export async function ingestCsvChunkForCampaign(
       if (batch.headers.length > 0 && detectedHeaders.length === 0) {
         detectedHeaders = batch.headers;
       }
+      if (
+        input.chunkIndex === 0 &&
+        detectedHeaders.length > 0 &&
+        !hasMappedEmailColumn(detectedHeaders)
+      ) {
+        await failCsvImportWithError(
+          campaignId,
+          "CSV_MISSING_EMAIL_COLUMN",
+          "CSV must include an Email column (e.g., Email, Work Email, or Email Address)."
+        );
+      }
       const res = await prisma.$transaction(
         (tx) => persistParsedBatch(tx, campaignId, batch),
         { timeout: 30_000 }
@@ -270,13 +305,32 @@ export async function ingestCsvChunkForCampaign(
   });
 
   if (input.chunkIndex === 0 && detectedHeaders.length === 0) {
-    throw new BadRequestError("No CSV column headers detected.");
+    await failCsvImportWithError(
+      campaignId,
+      "CSV_NO_HEADERS",
+      "No CSV column headers detected."
+    );
+  }
+
+  if (input.chunkIndex === 0 && !hasMappedEmailColumn(detectedHeaders)) {
+    await failCsvImportWithError(
+      campaignId,
+      "CSV_MISSING_EMAIL_COLUMN",
+      "CSV must include an Email column (e.g., Email, Work Email, or Email Address)."
+    );
   }
 
   let finalImportStatus: ImportStatusDto = "IN_PROGRESS";
 
   if (input.isLastChunk) {
     const totalRowsInDb = await prisma.lead.count({ where: { campaignId } });
+    if (totalRowsInDb === 0) {
+      await failCsvImportWithError(
+        campaignId,
+        "CSV_EMPTY_DATA",
+        "Uploaded CSV contains headers but no lead data rows."
+      );
+    }
     finalImportStatus = "COMPLETED";
     await prisma.campaign.update({
       where: { id: campaignId },
@@ -327,7 +381,8 @@ export async function ingestCsvMultipartStreamForCampaign(
   }
 
   const alreadyImported =
-    existing.importStatus === "COMPLETED" || existing._count.leads > 0;
+    existing.importStatus === "COMPLETED" ||
+    (existing._count.leads > 0 && existing.importStatus !== "FAILED");
   if (alreadyImported && !options.replace) {
     throw new ConflictError(
       "A CSV file has already been imported for this campaign."
@@ -337,7 +392,7 @@ export async function ingestCsvMultipartStreamForCampaign(
   const importSessionId = crypto.randomUUID();
 
   await prisma.$transaction(async (tx) => {
-    if (options.replace) {
+    if (options.replace || existing.importStatus === "FAILED") {
       await tx.lead.deleteMany({ where: { campaignId } });
       await tx.processingError.deleteMany({
         where: { campaignId, stage: { in: ["IMPORT", "PREPROCESSING"] } },
@@ -371,6 +426,11 @@ export async function ingestCsvMultipartStreamForCampaign(
         if (batch.headers.length > 0 && headers.length === 0) {
           headers = batch.headers;
         }
+        if (headers.length > 0 && !hasMappedEmailColumn(headers)) {
+          throw new BadRequestError(
+            "CSV must include an Email column (e.g., Email, Work Email, or Email Address)."
+          );
+        }
         const res = await prisma.$transaction(
           (tx) => persistParsedBatch(tx, campaignId, batch),
           { timeout: 30_000 }
@@ -380,7 +440,22 @@ export async function ingestCsvMultipartStreamForCampaign(
       },
     });
 
+    if (streamResult.headers.length === 0) {
+      throw new BadRequestError("No CSV column headers detected.");
+    }
+    if (!hasMappedEmailColumn(streamResult.headers)) {
+      throw new BadRequestError(
+        "CSV must include an Email column (e.g., Email, Work Email, or Email Address)."
+      );
+    }
+
     const totalRowsInDb = await prisma.lead.count({ where: { campaignId } });
+    if (totalRowsInDb === 0) {
+      throw new BadRequestError(
+        "Uploaded CSV contains headers but no lead data rows."
+      );
+    }
+
     await prisma.campaign.update({
       where: { id: campaignId },
       data: {
@@ -406,10 +481,24 @@ export async function ingestCsvMultipartStreamForCampaign(
       metrics,
     };
   } catch (err) {
-    await prisma.campaign.update({
-      where: { id: campaignId },
-      data: { importStatus: "FAILED" },
-    });
+    const message = err instanceof Error ? err.message : "CSV import failed.";
+    await prisma.$transaction([
+      prisma.campaign.update({
+        where: { id: campaignId },
+        data: { importStatus: "FAILED" },
+      }),
+      prisma.processingError.create({
+        data: {
+          campaignId,
+          stage: "IMPORT",
+          errorCode:
+            err instanceof BadRequestError
+              ? "CSV_VALIDATION_ERROR"
+              : "CSV_STREAM_ERROR",
+          message,
+        },
+      }),
+    ]).catch(() => {});
     throw err;
   }
 }

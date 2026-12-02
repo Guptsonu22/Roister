@@ -19,6 +19,7 @@ import {
   MAX_BATCH_SIZE,
   MIN_BATCH_SIZE,
 } from "@/lib/constants";
+import { hasMappedEmailColumn } from "@/lib/csv/column-mapper";
 import { streamCsvFileInChunks } from "@/lib/csv/browser-stream-chunker";
 import { formatBytes, formatNumber } from "@/lib/format";
 import type { CampaignListItemDto } from "@/types/campaign";
@@ -69,7 +70,9 @@ async function inspectCsvHeaders(file: File): Promise<CsvPreviewInfo> {
     .map((h) => h.replace(/^\uFEFF/, "").trim())
     .filter(Boolean);
 
-  const hasEmailHeader = headers.some((h) => h.toLowerCase().includes("email"));
+  const hasEmailHeader =
+    hasMappedEmailColumn(headers) ||
+    headers.some((h) => h.toLowerCase().includes("email"));
   return { headers, hasEmailHeader };
 }
 
@@ -129,6 +132,13 @@ export function CreateCampaignForm() {
       if (preview.headers.length === 0) {
         setCsvFile(null);
         setCsvError("Could not detect column headers in this CSV file.");
+        return;
+      }
+      if (!preview.hasEmailHeader) {
+        setCsvFile(null);
+        setCsvError(
+          "CSV must include an Email column (e.g., Email, Work Email, or Email Address)."
+        );
         return;
       }
       setCsvFile(file);
@@ -205,6 +215,7 @@ export function CreateCampaignForm() {
     setSubmitting(true);
     setProgressValue(8);
     setProgressLabel("Creating campaign record...");
+    let createdCampaignId: string | null = null;
 
     try {
       const created = await apiFetch<CampaignListItemDto>("/api/campaigns", {
@@ -215,6 +226,7 @@ export function CreateCampaignForm() {
           batchSize: parsedBatch,
         }),
       });
+      createdCampaignId = created.id;
 
       setProgressValue(20);
       setProgressLabel("Uploading and extracting ICP PDF text...");
@@ -296,6 +308,11 @@ export function CreateCampaignForm() {
 
       router.push(`/campaigns/${created.id}`);
     } catch (err) {
+      if (createdCampaignId) {
+        await apiFetch(`/api/campaigns/${createdCampaignId}`, {
+          method: "DELETE",
+        }).catch(() => {});
+      }
       const message =
         err instanceof Error ? err.message : "Failed to create campaign.";
       setFormError(message);

@@ -44,13 +44,23 @@ const MULTI_PART_PUBLIC_SUFFIXES = new Set<string>([
   "com.ph",
   "co.id",
   "co.th",
+  "com.ua",
+  "com.vn",
+  "com.pk",
+  "com.ng",
+  "com.eg",
+  "co.ke",
+  "co.at",
+  "com.pl",
+  "com.pe",
+  "com.co",
 ]);
 
 const NAME_PREFIX_REGEX =
-  /^(?:professor|prof|doctor|dr|mrs|miss|mr|ms|sir)(?:\.(?=\s|$)|(?=\s))/i;
+  /^(?:professor|prof|doctor|dr|mrs|miss|mr|ms|sir)(?:[.,](?=\s|$)|(?=\s))/i;
 
 const EMOJI_AND_SYMBOL_REGEX =
-  /[\p{Extended_Pictographic}\p{Emoji_Presentation}\u{FE0E}\u{FE0F}\u{200D}★☆✓✔✕✖✗•·|!@#$%^&*()_+=\[\]{};:"<>/?~`\\]/gu;
+  /[\p{Extended_Pictographic}\p{Emoji_Presentation}\p{So}\u{FE0E}\u{FE0F}\u{200D}•·|!@#$%^&*()_+=\[\]{};:"<>/?~`\\]/gu;
 
 const NON_BRAND_PAREN_TAGS = new Set<string>([
   "us",
@@ -79,12 +89,12 @@ const NON_BRAND_PAREN_TAGS = new Set<string>([
 const COMPANY_SUFFIX_PATTERNS: RegExp[] = [
   /(?:,|\s)+\b(?:gmbh\s*&\s*co\.?\s*kg)\.?$/i,
   /(?:,|\s)+\b(?:s\.?\s*a\.?\s*de\s*c\.?\s*v\.?)\.?$/i,
-  /(?:,|\s)+\b(?:pte\.?\s+ltd\.?|co\.?,?\s+ltd\.?|pty\.?\s+ltd\.?|co\.?,?\s+inc\.?)\.?$/i,
-  /(?:,|\s)+\b(?:incorporated|corporation|limited|company|l\.?l\.?c\.?|l\.?l\.?p\.?|p\.?l\.?c\.?|p\.?c\.?|l\.?p\.?|gmbh|corp\.?|inc\.?|ltd\.?|pte\.?|s\.?a\.?|b\.?v\.?|n\.?v\.?|a\.?g\.?|s\.?r\.?l\.?|sas|co\.?)\.?$/i,
+  /(?:,|\s)+\b(?:pte\.?\s+ltd\.?|pvt\.?\s+ltd\.?|co\.?,?\s+ltd\.?|pty\.?\s+ltd\.?|co\.?,?\s+inc\.?)\.?$/i,
+  /(?:,|\s)+\b(?:incorporated|corporation|limited|company|l\.?l\.?c\.?|l\.?l\.?p\.?|p\.?l\.?c\.?|p\.?c\.?|l\.?p\.?|gmbh|corp\.?|inc\.?|ltd\.?|pte\.?|pvt\.?|s\.?a\.?|b\.?v\.?|n\.?v\.?|a\.?g\.?|s\.?r\.?l\.?|sas|co\.?)\.?$/i,
 ];
 
 const PROMO_CUE_REGEX =
-  /\b(powered\s+by|ai-powered|ai\s+driven|platform|solutions?|services?|software|leading|leader|formerly|official|cloud|automation|we\s+help|your\s+#?1)\b/i;
+  /\b(powered\s+by|ai-powered|ai\s+driven|formerly|official|we\s+help|your\s+#?1|the\s+#?1|built\s+for|designed\s+for|all-in-one)\b|^(?:leading|modern|next-gen|cloud-based)\b/i;
 
 export interface DomainParts {
   full: string;
@@ -327,7 +337,7 @@ export function cleanCompanyName(
 
   if (!working) return null;
 
-  // Handle parenthetical DBA / brand patterns such as "TFWW, Inc (TForce Worldwide)"
+  // Handle parenthetical DBA / brand patterns such as "TFWW, Inc (TForce Worldwide)" vs "Golden Star Technology Inc (GST)"
   const parenMatch = working.match(
     /^(.*?)\s*\(([^()]{2,90})\)\s*((?:,?\s*(?:inc|llc|ltd|llp|corp|co)\.?)*)$/i
   );
@@ -335,34 +345,40 @@ export function cleanCompanyName(
     const outerLeft = (parenMatch[1] ?? "").trim();
     const innerText = (parenMatch[2] ?? "").trim();
     const outerLeftClean = stripCompanyLegalSuffixes(outerLeft);
+    const outerAlnumLen = outerLeftClean.replace(/[^a-zA-Z0-9]/g, "").length;
+    const innerAlnumLen = innerText.replace(/[^a-zA-Z0-9]/g, "").length;
     const innerLower = innerText.toLowerCase();
 
     const isTagOrRegion =
       NON_BRAND_PAREN_TAGS.has(innerLower) ||
       /^(?:formerly|now|aka|part\s+of|subsidiary|division)\b/i.test(innerLower);
 
-    if (
-      !isTagOrRegion &&
-      (outerLeftClean !== outerLeft ||
-        outerLeftClean.replace(/[^a-zA-Z0-9]/g, "").length <= 8)
+    if (isTagOrRegion) {
+      working = `${outerLeft} ${parenMatch[3] ?? ""}`.trim();
+    } else if (
+      outerAlnumLen > 0 &&
+      outerAlnumLen <= 8 &&
+      innerAlnumLen >= outerAlnumLen + 4
     ) {
       working = innerText;
-    } else if (isTagOrRegion) {
+    } else if (
+      innerAlnumLen > 0 &&
+      innerAlnumLen <= 6 &&
+      outerAlnumLen >= innerAlnumLen + 4 &&
+      /^[A-Z0-9&.\-\s]+$/.test(innerText)
+    ) {
       working = `${outerLeft} ${parenMatch[3] ?? ""}`.trim();
     }
   }
 
-  // Remove promotional headlines separated by pipes, em-dashes, or spaced hyphens
+  // Remove promotional headlines separated by pipes, em-dashes, or promotional hyphenated taglines
   working = working.replace(/\s+(?:\||—|–)\s+.+$/, "").trim();
 
   const dashSplit = working.match(/^(.+?)\s+-\s+(.+)$/);
   if (dashSplit) {
     const left = dashSplit[1].trim();
     const right = dashSplit[2].trim();
-    const rightAfterSuffix = stripCompanyLegalSuffixes(right);
-    const rightHasLegalSuffix = rightAfterSuffix !== right;
-
-    if (PROMO_CUE_REGEX.test(right) || !rightHasLegalSuffix) {
+    if (PROMO_CUE_REGEX.test(right) && left.length >= 4) {
       working = left;
     }
   }

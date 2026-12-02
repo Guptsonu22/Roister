@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   cleanHeaderNames,
   extractDomainFromUrlOrHost,
+  hasMappedEmailColumn,
   mapCsvRowToLeadFields,
   parseExactEmployeeCount,
 } from "@/lib/csv/column-mapper";
@@ -133,5 +134,15 @@ describe("Column Mapper & Domain/Employee Helpers", () => {
     expect(counts.malformed).toBe(1);
     expect(counts.duplicate).toBe(1);
     expect(counts.valid).toBe(2);
+  });
+
+  it("detects email column headers and rejects missing-email schemas cleanly", () => {
+    expect(hasMappedEmailColumn(["First Name", "Email", "Company Name"])).toBe(true);
+    expect(hasMappedEmailColumn(["First Name", "Work Email"])).toBe(true);
+    expect(hasMappedEmailColumn(["Lead Email", "Title"])).toBe(true);
+    expect(hasMappedEmailColumn(["E-mail", "Company"])).toBe(true);
+    expect(hasMappedEmailColumn(["First Name", "Last Name", "Company Name"])).toBe(
+      false
+    );
   });
 });
