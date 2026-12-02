@@ -12,31 +12,31 @@ src/
 │   └── ui/            # shadcn/ui design system primitives
 ├── services/          # Application services orchestrating DB & pipeline operations
 ├── lib/               # Infrastructure & pure domain modules
-│   ├── ai/            # (Phase 4) Gemini / OpenAI abstraction, retries, concurrency
-│   ├── csv/           # (Phase 3/6) Streaming CSV parser & exporter
-│   ├── pdf/           # (Phase 3) ICP PDF text extraction
-│   ├── pipeline/      # (Phase 2/5) Pure preprocessing, post-fit validation, batch orchestrator
+│   ├── ai/            # Gemini / OpenAI abstraction, retries, concurrency
+│   ├── csv/           # Streaming CSV chunker, parser, column mapper & exporter
+│   ├── pdf/           # ICP PDF text extraction (standalone Uint8Array safe)
+│   ├── pipeline/      # Preprocessing, post-fit validation, bulk SQL updates & job progress
 │   ├── api-response.ts# Standardized JSON envelopes & error mapper
 │   ├── db.ts          # Prisma singleton (Neon pooled-compatible)
 │   ├── env.ts         # Server-only Zod environment configuration
 │   ├── errors.ts      # Typed domain/HTTP error classes
-│   └── utils.ts       # Shared UI/formatting helpers
+│   └── format.ts      # Number, byte, date & duration formatters
 ├── types/             # Shared TypeScript DTOs & contracts
-└── worker/            # (Phase 5) Optional standalone Render/CLI background worker
+└── app/api/campaigns/[id]/jobs/ # Persistent job engine + Vercel-safe atomic tick endpoints
 ```
 
 ## 2. Database Architecture (Neon PostgreSQL + Prisma)
 - **Normalized Schema**: Six core models (`Campaign`, `CampaignPrompt`, `Lead`, `QualificationResult`, `ProcessingJob`, `ProcessingError`) with cascade deletion from `Campaign` and composite indexes tuned for:
   - Case-insensitive duplicate email checks (`[campaignId, emailNormalized]`)
-  - Ordered stage batch queries (`[campaignId, rowNumber]`, `[campaignId, preprocessingStatus]`)
-  - Server-side paginated lead filtering (`[campaignId, finalStatus]`)
+  - Ordered stage batch queries (`[campaignId, rowNumber]`, `[campaignId, preprocessingStatus, rowNumber]`, `[campaignId, companyFit, titleFit, postFitStatus]`)
+  - Server-side paginated lead filtering & sorting (`[campaignId, finalStatus]`, `[campaignId, employeeCount]`, `[campaignId, industry]`)
   - Stale job recovery (`[status, heartbeatAt]`)
 - **Connection Pooling**: Uses Neon's PgBouncer `DATABASE_URL` for runtime queries and unpooled `DIRECT_URL` for Prisma DDL migrations.
 
 ## 3. Large-Dataset Scalability Design
-1. **Streaming CSV Ingestion**: Files are streamed/chunked in fixed slices (`1 MB` client chunks -> streaming `csv-parse` -> `250`-row bulk inserts), keeping memory flat regardless of file size.
-2. **Idempotent Cursor-Based Batch Processing**: Leads are processed in configurable batches (`100–250`, default `150`). Each batch commits results and updates `ProcessingJob` inside an atomic transaction, enabling pause/resume and recovery from the last completed batch.
-3. **Dual Execution Mode**: Compatible with both Vercel serverless step execution (`/api/jobs/[jobId]/step`) and a long-running Render background worker (`src/worker/runner.ts`).
+1. **Streaming CSV Ingestion**: Files are streamed/chunked in fixed slices (`~300 rows` / `~380 KB` client chunks -> streaming `csv-parse` -> `250`-row bulk inserts), keeping memory flat regardless of file size and staying under Vercel payload limits.
+2. **Idempotent Cursor-Based Batch Processing & Bulk SQL**: Leads are processed in configurable batches (`100–250`, default `150`). Each batch commits results via set-based `UPDATE ... FROM (VALUES ...)` SQL and checkpoints `ProcessingJob`, enabling pause/resume, cancellation, and recovery from the last completed batch.
+3. **Dual Execution Mode**: Compatible with both persistent Node background workers (`kickBackgroundRunner`) and Vercel serverless checkpointed execution (`PATCH /api/campaigns/[id]/jobs/[jobId]` `action: "tick"` guarded by `activeBatchLock`).
 
 ## 4. Detailed Specification Index
 - [01-prd.md](./01-prd.md) — Product Requirements Document
